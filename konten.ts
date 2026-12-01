@@ -1,5 +1,6 @@
 import type { Absender } from './bau.ts';
 import { imapFlow, ImapVerbindung, type ImapLike, type KontoZugang } from './imap.ts';
+import { ImapZeit, standardZeit, type ZeitOrt } from './imapzeit.ts';
 import type { Konto } from './werkzeuge.ts';
 
 // Konten und Passwörter kommen aus den Einstellungen des Plugins (plugin.yml): `konten` ist eine JSON-Liste, `passwoerter`
@@ -75,7 +76,7 @@ export function leseSignatur(env: Umgebung = process.env): { html: string; text:
 export type ImapFabrik = (z: KontoZugang) => ImapLike;
 
 /** Die Konten für die Werkzeuge. Ein Konto ohne Passwort ist nicht bereit und sagt es beim Aufruf. */
-export function baueKonten(env: Umgebung = process.env, fabrik: ImapFabrik = imapFlow): Konto[] {
+export function baueKonten(env: Umgebung = process.env, fabrik: ImapFabrik = imapFlow, zeitOrt: ZeitOrt = standardZeit(env)): Konto[] {
   const k = leseKonten(env);
   const p = lesePasswoerter(env);
   const sig = leseSignatur(env);
@@ -96,12 +97,17 @@ export function baueKonten(env: Umgebung = process.env, fabrik: ImapFabrik = ima
       // Nur Text gesetzt: kein HTML-Teil, signaturTeil baut HTML aus dem Text.
       signaturHtml: sig?.html ? () => ({ html: sig.html, text: sig.text, bilder: [] }) : undefined,
     };
+    const zeit = new ImapZeit(zeitOrt, c.name);
     return {
       name: c.name,
       absender,
       loeschen: c.loeschen,
-      verbindung: new ImapVerbindung(neu),
-      neuerClient: neu,
+      verbindung: new ImapVerbindung(neu, undefined, zeit),
+      // Eigene Verbindung für nachhol_zaehle: dieselbe Grenze, bei Abbruch wird sie hart geschlossen.
+      neuerClient: () => {
+        const roh = neu();
+        return zeit.umhuelle(roh, () => (roh.close ? roh.close() : void roh.logout().catch(() => {})));
+      },
       nichtBereit: () => (pass ? null : p.ok ? `Kein Passwort für Konto ${c.name} in der Einstellung passwoerter` : p.fehler),
     };
   });

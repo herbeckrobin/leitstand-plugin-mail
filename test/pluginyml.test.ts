@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { ZEITLIMIT_STANDARD_SEK } from '../imapzeit.ts';
 
 // Derselbe Parser wie im Kern (server/module/plugin-yml.ts): Bun.YAML.parse.
 // Die Grenzen unten sind die des Kerns (Auftrag A-2292). Der Kern lehnt eine
@@ -252,5 +253,10 @@ describe('Einstellungen', () => {
   test('Triage-Einstellungen: Typ und Vorgabe, wie server.ts sie liest', () => {
     expect(roh.einstellungen.triage_an).toMatchObject({ typ: 'boolean', standard: false });
     expect(roh.einstellungen.triage_takt_min).toMatchObject({ typ: 'number', standard: 10 });
+  });
+
+  test('imap_zeitlimit_sek: Zahl, Vorgabe 60, wie imapzeit.ts sie liest', () => {
+    expect(roh.einstellungen.imap_zeitlimit_sek).toMatchObject({ typ: 'number', standard: 60 });
+    expect(roh.einstellungen.imap_zeitlimit_sek!.standard).toBe(ZEITLIMIT_STANDARD_SEK);
   });
 });
