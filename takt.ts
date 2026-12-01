@@ -332,6 +332,8 @@ export interface TaktOrt {
   /** Schalter und Takt der Triage aus den Einstellungen des Plugins, live gelesen. */
   triage: () => { an: boolean; taktMin: number };
   log: (zeile: string) => void;
+  /** Holt die gebuchten Störungen aus der IMAP-Schicht ab (imapzeit.ts). */
+  stoerungen?: () => { stelle: string; text: string }[];
 }
 
 type Kopf = { messageId: string | null; inReplyTo: string | null; betreff: string; empfaenger: string[]; datum: number | null };
@@ -398,7 +400,8 @@ export class MailTakt {
       this.ort.klappe.zu = e.klappeZu;
       this.ort.signal.melde(undefined, e.jetzt);
       if (!e.klappeZu && e.jetzt - this.nachholLetzter >= NACHHOL_TAKT_MS && !this.nachholGerade) void this.nachholLauf(e.jetzt);
-      const stoerungen: Aktion[] = [];
+      // Abbrüche durch das IMAP-Zeitlimit (imapzeit.ts) kommen als Störung beim Kern an, auch wenn ein Werkzeug sie ausgelöst hat.
+      const stoerungen: Aktion[] = (this.ort.stoerungen?.() ?? []).map((s) => ({ art: 'stoerung', stelle: s.stelle, text: kuerze(s.text, 300) }));
       const erledigt = await this.entwurfPruefer(e, stoerungen);
       const triage = await this.triage(e, stoerungen);
       const modell = triage.filter((a) => a.art === 'modell').slice(0, MAX_MODELL_JE_TAKT);

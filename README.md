@@ -60,7 +60,7 @@ Das Werkzeug `takt` (plugin.yml: `nur_dienst: true`, keine Rolle ruft es) ruft d
 - **Nachholen:** stündlich die Zahl liegengebliebener Mails, nur über das Signal, keine Aktion.
 - **Triage** (Einstellung `triage_an`, Abstand `triage_takt_min`): neue Mails je Konto über `neue_seit`. Die Regel aus den Aufgaben (Ball bei Robin, Frist bis morgen) entscheidet zuerst, den Rest bestellt das Plugin als Aktion `modell` (höchstens 3 Anfragen mit je 20 Mails je Takt). Das Ergebnis kommt im nächsten Takt in `kontext.modell`. Fehlt es oder schlägt es fehl, zählt die Mail als "braucht dich". Ergebnis ist eine Sammelkarte als `karte_neu` mit Schlüssel `mail-triage-<Beginn>`. Stand und Sammlung liegen wie im Kern in `mailtriage-stand.json` im Datenordner.
 - **Entwurf-Prüfer:** für jede offene Review-Karte mit `entwurf` sucht das Plugin den Entwurf (`entwurf_finde`) und das Gesendete (`gesendet_finde`). Liegt es dort mit Message-ID, kommt `karte_erledige` mit der Message-ID als `beleg`. Ohne Message-ID bleibt die Karte offen.
-- **Störungen:** `stoerung` mit Stelle `mail.entwurf` oder `mail.triage`, einmal je Ursache, nie mit Postfachinhalt.
+- **Störungen:** `stoerung` mit Stelle `mail.entwurf`, `mail.triage` oder `mail.imap` (Zeitlimit einer IMAP-Operation, siehe `imap_zeitlimit_sek`), einmal je Ursache, nie mit Postfachinhalt.
 
 Nicht gebaut: Vorschau auf der Review-Karte und die Tagesablauf-Einstellung (ADR 0051). Der Kern kennt `takt`, `aktionen`, `hinweise`, `roh` und `nur_dienst` in `leseYml` erst nach dem Merge von A-2344, bis dahin prüft `test/pluginyml.test.ts` diese Felder gegen den Vertrag.
 
@@ -69,6 +69,7 @@ Nicht gebaut: Vorschau auf der Review-Karte und die Tagesablauf-Einstellung (ADR
 - `konten` (Pflicht): JSON-Liste, je Eintrag `name`, `host`, `benutzer`, optional `port` (993), `adresse`, `anzeigename` (From-Name des Kontos, ohne ihn gilt `absender_name`, nie der Kontoname), `loeschen` (`expunge` oder `papierkorb`, Gmail braucht `papierkorb`). Setzbar mit `plugin_wert_setzen`.
 - `passwoerter` (Pflicht, geheim): JSON-Objekt Kontoname auf Passwort, Google mit App-Passwort. Nur das Fenster trägt es ein (Schlüsselbund). Ein Parsefehler nennt nie einen Teil des Werts.
 - `triage_an` (Standard aus), `triage_takt_min` (Standard 10): Mail-Triage im Takt, siehe "Takt und Aktionen".
+- `imap_zeitlimit_sek` (Standard 60, 5 bis 3600): Grenze je IMAP-Operation (Verbinden, Befehl, Abholen). Läuft sie ab, schließt das Plugin die Verbindung, der nächste Aufruf verbindet neu, der Fehler nennt Werkzeug, Operation und Grenze, und der Takt meldet die Störung `mail.imap`. Schlief der Mac in der Zeit (gemessen mit `sysctl`, nur bei einem Abbruch) und bleibt die Dauer ohne Schlaf unter der Grenze, steht nur eine Logzeile im Log. Der Wächter (IDLE) ist ausgenommen.
 - `absender_name` (empfohlen, ohne Standard): From-Name für Konten ohne `anzeigename`. Fehlt auch er, trägt der From-Kopf nur die Adresse.
 - `signatur_html`, `signatur_text` (`signatur_text` empfohlen): Signatur für Entwürfe. `signatur_text` allein genügt (HTML wird daraus gebaut), mit `signatur_html` dient `signatur_text` als Textteil. Die Signatur trägt keinen Gruß: Gruß und Vorname gehören ans Ende des Entwurfstexts, die Signatur kommt danach mit Name, Zeile und Kontakt. Beide leer: keine Signatur.
 

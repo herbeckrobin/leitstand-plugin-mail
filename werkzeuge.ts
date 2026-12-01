@@ -6,6 +6,7 @@ import { Strukturiert, WerkzeugFehler, type Aufrufer, type Werkzeug } from './ty
 import { baueAntwort, baueNeu, baueRoh, ENTWURF_KOPF, entwurfKennung, ersetzeText, signaturTeil, type Absender, type Anhang, type Original, type Person } from './bau.ts';
 import { leseTriage, merkeTriage, normId, zaehleAlle } from './triage.ts';
 import { ImapVerbindung, type ImapLike, type ImapNachricht, type ImapSuche, type Umschlag } from './imap.ts';
+import { werkzeugKontext } from './imapzeit.ts';
 import { pruefePfad, sichererName, wurzelnAusUmgebung, type Wurzeln } from './pfade.ts';
 
 // Mail-Modul des Gateways (Präfix mail_). Lesen, suchen, Entwürfe anlegen, ändern und verschieben über IMAP.
@@ -323,7 +324,7 @@ export function mailWerkzeuge(o: MailOrt): Werkzeug[] {
   const pfadListe = { ...textOderListe, description: 'Absolute Pfade unter dem Hauptverzeichnis des Leitstands, ein Pfad oder eine Liste' };
   const adrListe = (d: string) => ({ ...textOderListe, description: `${d}, als adresse oder Name <adresse>, eine Adresse oder eine Liste` });
 
-  return [
+  const defs: Werkzeug[] = [
     {
       name: 'mail_posteingang',
       beschreibung: 'Neueste Mails eines Ordners (Standard INBOX), neueste zuerst: UID, Datum, Absender, Betreff, ungelesen.',
@@ -803,6 +804,8 @@ export function mailWerkzeuge(o: MailOrt): Werkzeug[] {
       },
     },
   ];
+  // Der Name des Werkzeugs läuft mit bis in die IMAP-Schicht, damit ein Zeitlimit-Fehler ihn nennt (A-2652).
+  return defs.map((d) => ({ ...d, aufruf: (a, wer) => werkzeugKontext.run(d.name, () => d.aufruf(a, wer)) }));
 }
 
 export type { Aufrufer };

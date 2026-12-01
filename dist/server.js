@@ -1991,7 +1991,7 @@ var require_indexes = __commonJS((exports, module) => {
 
 // node_modules/thread-stream/index.js
 var require_thread_stream = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-grusstext/node_modules/thread-stream";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-imapzeit/node_modules/thread-stream";
   var { version } = require_package();
   var { EventEmitter } = __require("events");
   var { Worker } = __require("worker_threads");
@@ -2553,7 +2553,7 @@ var require_thread_stream = __commonJS((exports, module) => {
 
 // node_modules/pino/lib/transport.js
 var require_transport = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-grusstext/node_modules/pino/lib";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-imapzeit/node_modules/pino/lib";
   var { createRequire } = __require("module");
   var { existsSync } = __require("fs");
   var getCallers = require_caller();
@@ -50158,13 +50158,15 @@ function imapFlow(z) {
 class ImapVerbindung {
   neu;
   leerlaufMs;
+  zeit;
   client = null;
   kette = Promise.resolve();
   leer = null;
   ordnerCache = null;
-  constructor(neu, leerlaufMs = 5 * 60 * 1000) {
+  constructor(neu, leerlaufMs = 5 * 60 * 1000, zeit = null) {
     this.neu = neu;
     this.leerlaufMs = leerlaufMs;
+    this.zeit = zeit;
   }
   mit(f) {
     const lauf = this.kette.then(async () => {
@@ -50172,7 +50174,7 @@ class ImapVerbindung {
         clearTimeout(this.leer);
       try {
         const c = await this.verbunden();
-        return await f(c);
+        return await f(this.zeit ? this.zeit.umhuelle(c, () => this.kappe(c)) : c);
       } finally {
         this.leer = setTimeout(() => void this.schliesse(), this.leerlaufMs);
         this.leer.unref?.();
@@ -50188,9 +50190,24 @@ class ImapVerbindung {
     this.ordnerCache = null;
     const c = await this.neu();
     c.on?.("error", () => {});
-    await c.connect();
+    const kappe = () => this.kappe(c);
+    if (this.zeit)
+      await this.zeit.lauf("Verbinden", () => c.connect(), kappe);
+    else
+      await c.connect();
     this.client = c;
     return c;
+  }
+  kappe(c) {
+    if (this.client === c)
+      this.client = null;
+    this.ordnerCache = null;
+    try {
+      if (c.close)
+        c.close();
+      else
+        c.logout().catch(() => {});
+    } catch {}
   }
   async ordner(c) {
     this.ordnerCache ??= await c.list();
@@ -50202,6 +50219,159 @@ class ImapVerbindung {
     this.ordnerCache = null;
     if (c?.usable)
       await c.logout().catch(() => {});
+  }
+}
+
+// imapzeit.ts
+import { spawnSync } from "child_process";
+import { AsyncLocalStorage } from "async_hooks";
+
+// typen.ts
+class WerkzeugFehler extends Error {
+}
+
+class Strukturiert {
+  text;
+  struktur;
+  constructor(text, struktur) {
+    this.text = text;
+    this.struktur = struktur;
+  }
+}
+
+// imapzeit.ts
+var ZEITLIMIT_STANDARD_SEK = 60;
+var ZEITLIMIT_MIN_SEK = 5;
+var ZEITLIMIT_MAX_SEK = 3600;
+var SCHLAF_MIN_MS = 5000;
+var MAX_STOERUNGEN = 10;
+function leseZeitlimitMs(env = process.env) {
+  const n = Number(env.PLUGIN_IMAP_ZEITLIMIT_SEK);
+  const sek = Number.isFinite(n) && n > 0 ? Math.min(ZEITLIMIT_MAX_SEK, Math.max(ZEITLIMIT_MIN_SEK, n)) : ZEITLIMIT_STANDARD_SEK;
+  return Math.round(sek * 1000);
+}
+function leseSysctl(ausgabe) {
+  const zeiten = ausgabe.split(`
+`).map((z) => /sec\s*=\s*(\d+)\s*,\s*usec\s*=\s*(\d+)/.exec(z)).filter((m) => m !== null).map((m) => Number(m[1]) === 0 ? null : Number(m[1]) * 1000 + Math.floor(Number(m[2]) / 1000));
+  return { schlaf: zeiten[0] ?? null, wach: zeiten[1] ?? null };
+}
+function schlafImFenster(z, von, bis) {
+  const wach = z.wach;
+  if (wach === null || wach <= von || wach > bis)
+    return 0;
+  const ab = z.schlaf === null || z.schlaf > wach ? von : Math.max(z.schlaf, von);
+  const ms = wach - ab;
+  return ms < SCHLAF_MIN_MS ? 0 : ms;
+}
+function sysctlSchlaf() {
+  try {
+    const r = spawnSync("/usr/sbin/sysctl", ["-n", "kern.sleeptime", "kern.waketime"], { encoding: "utf8", timeout: 2000 });
+    if (r.status !== 0 || typeof r.stdout !== "string")
+      return null;
+    const z = leseSysctl(r.stdout);
+    return z.wach === null && z.schlaf === null ? null : z;
+  } catch {
+    return null;
+  }
+}
+
+class StoerungsPuffer {
+  liste = [];
+  buche(m) {
+    if (this.liste.some((x) => x.text === m.text))
+      return;
+    if (this.liste.length >= MAX_STOERUNGEN)
+      this.liste.shift();
+    this.liste.push(m);
+  }
+  nimm() {
+    const aus = this.liste;
+    this.liste = [];
+    return aus;
+  }
+}
+var stoerungen = new StoerungsPuffer;
+var werkzeugKontext = new AsyncLocalStorage;
+var standardZeit = (env = process.env) => ({
+  limitMs: () => leseZeitlimitMs(env),
+  jetzt: () => Date.now(),
+  schlaf: sysctlSchlaf,
+  melde: (m) => stoerungen.buche(m),
+  log: (z) => void process.stderr.write(`${new Date().toISOString()} ${z}
+`)
+});
+var istThenable = (v) => typeof v === "object" && v !== null && typeof v.then === "function";
+
+class ZeitlimitFehler extends WerkzeugFehler {
+}
+
+class ImapZeit {
+  ort;
+  konto;
+  constructor(ort, konto) {
+    this.ort = ort;
+    this.konto = konto;
+  }
+  async lauf(operation, f, abbruch) {
+    const limit = this.ort.limitMs();
+    const von = this.ort.jetzt();
+    let uhr;
+    const zeit = new Promise((_, nein) => {
+      uhr = setTimeout(() => nein(new ZeitlimitFehler("")), limit);
+    });
+    try {
+      return await Promise.race([f(), zeit]);
+    } catch (e) {
+      if (!(e instanceof ZeitlimitFehler) || e.message !== "")
+        throw e;
+      abbruch();
+      throw this.abgebrochen(operation, von, limit);
+    } finally {
+      clearTimeout(uhr);
+    }
+  }
+  abgebrochen(operation, von, limitMs) {
+    const bis = this.ort.jetzt();
+    const werkzeug = werkzeugKontext.getStore() ?? "intern";
+    const sek = Math.round(limitMs / 1000);
+    const z = this.ort.schlaf();
+    const schlaf = z ? schlafImFenster(z, von, bis) : 0;
+    const ohneSchlaf = bis - von - schlaf;
+    const text = `${werkzeug}: ${operation} nach ${sek} s Zeitlimit abgebrochen (Einstellung imap_zeitlimit_sek), Verbindung geschlossen, der n\xE4chste Aufruf verbindet neu`;
+    if (schlaf > 0 && ohneSchlaf < limitMs) {
+      this.ort.log(`IMAP ${this.konto}: ${werkzeug} ${operation} abgebrochen, ${Math.round(schlaf / 1000)} s davon schlief der Mac, keine St\xF6rung`);
+      return new ZeitlimitFehler(`${text}. Der Mac schlief ${Math.round(schlaf / 1000)} s in dieser Zeit.`);
+    }
+    this.ort.log(`IMAP ${this.konto}: ${werkzeug} ${operation} abgebrochen nach ${sek} s`);
+    this.ort.melde({ stelle: "mail.imap", text: `Konto ${this.konto}: ${text}`.slice(0, 300) });
+    return new ZeitlimitFehler(text);
+  }
+  umhuelle(c, abbruch) {
+    return new Proxy(c, {
+      get: (ziel, name2) => {
+        const v = Reflect.get(ziel, name2, ziel);
+        if (typeof v !== "function" || typeof name2 !== "string")
+          return v;
+        if (name2 === "fetch")
+          return (...a) => this.abholen(v.apply(ziel, a), abbruch);
+        return (...a) => {
+          const r = v.apply(ziel, a);
+          return istThenable(r) ? this.lauf(`Befehl ${name2}`, () => Promise.resolve(r), abbruch) : r;
+        };
+      }
+    });
+  }
+  abholen(quelle, abbruch) {
+    const z = this;
+    return {
+      [Symbol.asyncIterator]() {
+        const it = quelle[Symbol.asyncIterator]();
+        return {
+          next: () => z.lauf("Abholen", () => it.next(), abbruch),
+          return: (w) => it.return?.(w) ?? Promise.resolve({ done: true, value: undefined })
+        };
+      }
+    };
   }
 }
 
@@ -50261,7 +50431,7 @@ function leseSignatur(env = process.env) {
   const klar = env.PLUGIN_SIGNATUR_TEXT?.trim() ?? "";
   return html || klar ? { html: html ?? "", text: klar } : null;
 }
-function baueKonten(env = process.env, fabrik = imapFlow) {
+function baueKonten(env = process.env, fabrik = imapFlow, zeitOrt = standardZeit(env)) {
   const k = leseKonten(env);
   const p = lesePasswoerter(env);
   const sig = leseSignatur(env);
@@ -50281,12 +50451,16 @@ function baueKonten(env = process.env, fabrik = imapFlow) {
       signatur: klartext,
       signaturHtml: sig?.html ? () => ({ html: sig.html, text: sig.text, bilder: [] }) : undefined
     };
+    const zeit = new ImapZeit(zeitOrt, c.name);
     return {
       name: c.name,
       absender,
       loeschen: c.loeschen,
-      verbindung: new ImapVerbindung(neu),
-      neuerClient: neu,
+      verbindung: new ImapVerbindung(neu, undefined, zeit),
+      neuerClient: () => {
+        const roh = neu();
+        return zeit.umhuelle(roh, () => roh.close ? roh.close() : void roh.logout().catch(() => {}));
+      },
       nichtBereit: () => pass ? null : p.ok ? `Kein Passwort f\xFCr Konto ${c.name} in der Einstellung passwoerter` : p.fehler
     };
   });
@@ -98061,21 +98235,6 @@ class MailSignal {
 // takt.ts
 import { existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3, renameSync as renameSync2, writeFileSync as writeFileSync2 } from "fs";
 import { dirname as dirname3, join as join3 } from "path";
-
-// typen.ts
-class WerkzeugFehler extends Error {
-}
-
-class Strukturiert {
-  text;
-  struktur;
-  constructor(text3, struktur) {
-    this.text = text3;
-    this.struktur = struktur;
-  }
-}
-
-// takt.ts
 var TRIAGE_STAND_DATEI = "mailtriage-stand.json";
 var TRIAGE_TITEL = "Mail-Triage:";
 var MAX_AKTIONEN = 20;
@@ -98353,12 +98512,12 @@ class MailTakt {
       this.ort.signal.melde(undefined, e.jetzt);
       if (!e.klappeZu && e.jetzt - this.nachholLetzter >= NACHHOL_TAKT_MS && !this.nachholGerade)
         this.nachholLauf(e.jetzt);
-      const stoerungen = [];
-      const erledigt = await this.entwurfPruefer(e, stoerungen);
-      const triage = await this.triage(e, stoerungen);
+      const stoerungen2 = (this.ort.stoerungen?.() ?? []).map((s) => ({ art: "stoerung", stelle: s.stelle, text: kuerze(s.text, 300) }));
+      const erledigt = await this.entwurfPruefer(e, stoerungen2);
+      const triage = await this.triage(e, stoerungen2);
       const modell = triage.filter((a) => a.art === "modell").slice(0, MAX_MODELL_JE_TAKT);
       const rest = triage.filter((a) => a.art !== "modell");
-      return { aktionen: [...stoerungen, ...erledigt, ...rest, ...modell].slice(0, MAX_AKTIONEN) };
+      return { aktionen: [...stoerungen2, ...erledigt, ...rest, ...modell].slice(0, MAX_AKTIONEN) };
     } finally {
       this.laeuft = false;
     }
@@ -98378,7 +98537,7 @@ class MailTakt {
       this.nachholGerade = false;
     }
   }
-  async entwurfPruefer(e, stoerungen) {
+  async entwurfPruefer(e, stoerungen2) {
     const offen = e.karten.filter((k) => k.typ === "review" && k.entwurf !== null);
     const ids = new Set(offen.map((k) => k.id));
     for (const id2 of [...this.kopfe.keys()])
@@ -98404,7 +98563,7 @@ class MailTakt {
         this.ort.log(`Entwurf-Pr\xFCfung ${k.id}: ${err instanceof Error ? err.name : "Fehler"}`);
         if (!this.gestoert.has(s)) {
           this.gestoert.add(s);
-          stoerungen.push({ art: "stoerung", stelle: "mail.entwurf", text: kuerze(`Entwurf-Pr\xFCfung f\xFCr Karte ${k.id} fehlgeschlagen (${err instanceof Error ? err.name : "Fehler"})`, 300) });
+          stoerungen2.push({ art: "stoerung", stelle: "mail.entwurf", text: kuerze(`Entwurf-Pr\xFCfung f\xFCr Karte ${k.id} fehlgeschlagen (${err instanceof Error ? err.name : "Fehler"})`, 300) });
         }
       }
     }
@@ -98441,7 +98600,7 @@ class MailTakt {
     this.kopfe.delete(k.id);
     return { art: "karte_erledige", id: k.id, beleg: kuerze(gefunden.messageId, 200) };
   }
-  async triage(e, stoerungen) {
+  async triage(e, stoerungen2) {
     const einst = this.ort.triage();
     const s = this.lade();
     const aus = [];
@@ -98532,7 +98691,7 @@ class MailTakt {
     }
     if (schmutzig && !speichereStand(this.standPfad(), s)) {
       this.ort.log("mailtriage Stand nicht gespeichert");
-      stoerungen.push({ art: "stoerung", stelle: "mail.triage", text: "Triage-Stand lie\xDF sich nicht speichern" });
+      stoerungen2.push({ art: "stoerung", stelle: "mail.triage", text: "Triage-Stand lie\xDF sich nicht speichern" });
     }
     if (geaendert)
       aus.push(triageKarte(`mail-triage-${s.sammlung.seit}`, s.sammlung.einordnungen, s.sammlung.ausgelassen));
@@ -110640,7 +110799,7 @@ function mailWerkzeuge(o) {
   const textOderListe = { oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] };
   const pfadListe = { ...textOderListe, description: "Absolute Pfade unter dem Hauptverzeichnis des Leitstands, ein Pfad oder eine Liste" };
   const adrListe = (d) => ({ ...textOderListe, description: `${d}, als adresse oder Name <adresse>, eine Adresse oder eine Liste` });
-  return [
+  const defs = [
     {
       name: "mail_posteingang",
       beschreibung: "Neueste Mails eines Ordners (Standard INBOX), neueste zuerst: UID, Datum, Absender, Betreff, ungelesen.",
@@ -111153,11 +111312,12 @@ function mailWerkzeuge(o) {
       }
     }
   ];
+  return defs.map((d) => ({ ...d, aufruf: (a, wer) => werkzeugKontext.run(d.name, () => d.aufruf(a, wer)) }));
 }
 
 // server.ts
 var PROTOKOLL = "2025-03-26";
-var VERSION = "1.5.4";
+var VERSION = "1.5.5";
 var WER = { session: "plugin-mail" };
 var lokaleWerkzeuge = (w) => w.map((x) => ({ ...x, name: x.name.replace(/^mail_/, "") }));
 async function verarbeite(defs, msg) {
@@ -111286,7 +111446,8 @@ if (import.meta.main) {
       return k.ok ? k.wert.map((c) => c.name) : [];
     },
     triage: () => ({ an: /^(true|1|ja)$/i.test(process.env.PLUGIN_TRIAGE_AN?.trim() ?? ""), taktMin: Math.min(1440, Math.max(1, Number(process.env.PLUGIN_TRIAGE_TAKT_MIN) || 10)) }),
-    log: log3
+    log: log3,
+    stoerungen: () => stoerungen.nimm()
   });
   const defs = [...alle, taktWerkzeug(takt)];
   const waechter = starteWaechter({ env: process.env, daten, log: log3, signal, melde: (art, text4, daten2) => schreibe({ jsonrpc: "2.0", method: "notifications/leitstand/ereignis", params: { art, text: text4, daten: daten2 } }) });
