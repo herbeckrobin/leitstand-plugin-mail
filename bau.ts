@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import MailComposer from 'nodemailer/lib/mail-composer';
 import { htmlZuText, type Signatur } from './signatur.ts';
+import { WerkzeugFehler } from './typen.ts';
 
 /** Marker vor der Signatur im Entwurfs-HTML. Gleicher Wert wie im Kern (domain/entwurf-vorschau.ts), sonst erkennt die Vorschau die Signatur nicht. */
 export const SIG_MARKER = '<!-- leitstand-signatur -->';
@@ -146,17 +147,96 @@ async function baue(opt: ConstructorParameters<typeof MailComposer>[0]): Promise
 const anhaenge = (a: Anhang[]) =>
   a.map((x) => ({ filename: x.name, content: x.inhalt, ...(x.typ ? { contentType: x.typ } : {}), ...(x.cid ? { cid: x.cid, contentDisposition: 'inline' as const } : {}) }));
 
+/**
+ * Was vom Zitat bleibt (A-2696): "voll" (Vorgabe), "ohne" oder gekürzt um alle Zeilen, die einen der Teiltexte enthalten.
+ * Der Verlauf (In-Reply-To, References) hängt nie am Zitat und bleibt in allen drei Fällen.
+ */
+export type ZitatWahl = { art: 'voll' } | { art: 'ohne' } | { art: 'kuerzen'; teile: string[] };
+
+/** Vergleichsform für Teiltexte: Leerraum zusammengezogen, Groß und Klein egal. */
+const zeilenForm = (s: string): string => vergleich(s).toLowerCase();
+
+/**
+ * Entfernt alle Zeilen, die einen der Teiltexte enthalten. Die Treffer je Teiltext kommen als Zahl zurück, nie als Text:
+ * was entfernt wird, steht in keiner Antwort und keinem Fehler des Werkzeugs.
+ */
+function filtereZeilen(zeilen: string[], teile: string[]): { zeilen: string[]; treffer: number[] } {
+  const muster = teile.map(zeilenForm);
+  const treffer = muster.map(() => 0);
+  const bleibt = zeilen.filter((z) => {
+    const f = zeilenForm(z);
+    let weg = false;
+    muster.forEach((m, i) => {
+      if (f.includes(m)) {
+        treffer[i]!++;
+        weg = true;
+      }
+    });
+    return !weg;
+  });
+  return { zeilen: bleibt, treffer };
+}
+
+/** Eine Zeile je Teiltext ohne Treffer, sonst nichts. Ein Teiltext, der nichts trifft, bricht ab, damit nie ein Zitat mit dem Entfernten abgelegt wird. */
+export function pruefeTreffer(treffer: number[]): void {
+  const leer = treffer.findIndex((n) => n === 0);
+  if (leer >= 0) throw new WerkzeugFehler(`zitat: Eintrag ${leer + 1} trifft keine Zeile des Zitats, nichts abgelegt`);
+}
+
+const zitatBlockHtml = (zeilen: string[]): string => `<div><br><blockquote type="cite">${zeilen.map((z) => (z ? `<div>${esc(z.replace(/^> ?/, ''))}</div>` : '<div><br></div>')).join('')}</blockquote></div><br>`;
+
+/**
+ * Original einer Antwort mit gekürztem Zitat. Text und HTML werden getrennt gefiltert. Das HTML wird aus dem Text des
+ * Originals neu gebaut (Formatierung des Zitats fällt weg), denn Markup lässt sich nicht zeilenweise sicher schneiden.
+ */
+export function kuerzeOriginal(o: Original, teile: string[]): { original: Original; treffer: number[] } {
+  const t = filtereZeilen(o.text.replace(/\r\n/g, '\n').split('\n'), teile);
+  const h = o.html ? filtereZeilen(htmlZuText(o.html).split('\n'), teile) : null;
+  const treffer = t.treffer.map((n, i) => Math.max(n, h?.treffer[i] ?? 0));
+  pruefeTreffer(treffer);
+  return { original: { ...o, text: t.zeilen.join('\n'), html: h ? `<div>${h.zeilen.map(esc).join('<br>')}</div>` : null }, treffer };
+}
+
+/**
+ * Zitat eines bestehenden Entwurfs ändern (entwurf_aendern). Setzt das Zitat in Text und HTML, bevor ersetzeText
+ * Signatur und Text anfasst. "ohne" schneidet Kopfzeile und Zitat ab. Gekürzt bleibt die Kopfzeile, Text und HTML
+ * werden getrennt gefiltert, das HTML-Zitat wird aus seinem Text neu gebaut. Treffer 0 bricht ab.
+ */
+export function zitatAnwenden(alt: { text: string; html: string | null }, wahl: ZitatWahl): { alt: { text: string; html: string | null }; treffer: number[] } {
+  if (wahl.art === 'voll') return { alt, treffer: [] };
+  const t = alt.text.replace(/\r\n/g, '\n');
+  const zt = zitatStartText(t);
+  const zh = alt.html ? zitatStartHtml(alt.html) : -1;
+  const htmlEnde = alt.html ? (alt.html.lastIndexOf('</body>') >= 0 ? alt.html.lastIndexOf('</body>') : alt.html.length) : 0;
+  if (wahl.art === 'ohne') {
+    const text = zt >= 0 ? `${t.slice(0, zt).trimEnd()}\n` : alt.text;
+    const h = alt.html && zh >= 0 ? alt.html.slice(0, zh) + alt.html.slice(htmlEnde) : alt.html;
+    return { alt: { text, html: h }, treffer: [] };
+  }
+  const nT = zt >= 0 ? filtereZeilen(t.slice(zt).trimEnd().split('\n'), wahl.teile) : null;
+  const nH = alt.html && zh >= 0 ? filtereZeilen(htmlZuText(alt.html.slice(zh, htmlEnde)).split('\n'), wahl.teile) : null;
+  const treffer = wahl.teile.map((_, i) => Math.max(nT?.treffer[i] ?? 0, nH?.treffer[i] ?? 0));
+  pruefeTreffer(treffer);
+  const text = nT ? `${t.slice(0, zt)}${nT.zeilen.join('\n')}\n` : alt.text;
+  const h = alt.html && nH ? alt.html.slice(0, zh) + zitatBlockHtml(nH.zeilen) + alt.html.slice(htmlEnde) : alt.html;
+  return { alt: { text, html: h }, treffer };
+}
+
 /** Antwort-Entwurf im Verlauf. Gibt die Rohdaten für APPEND zurück. */
-export function baueAntwort(e: { original: Original; absender: Absender; text: string; allen: boolean; signatur: boolean; anhaenge: Anhang[]; session: string; imGesendet?: boolean }): Promise<Buffer> {
+export function baueAntwort(e: { original: Original; absender: Absender; text: string; allen: boolean; signatur: boolean; anhaenge: Anhang[]; session: string; imGesendet?: boolean; ohneZitat?: boolean }): Promise<Buffer> {
   const o = e.original;
   const { an, cc } = empfaenger(o, e.absender.adresse, e.allen, e.imGesendet);
   const refs = [...o.references, ...(o.messageId ? [o.messageId] : [])];
   const von = o.von ?? { address: '' };
   const k = kopfzeile(o.datum ?? new Date(), von.name ?? '', von.address);
   const sig = signaturTeil(e.absender, e.signatur);
-  const text = `${e.text.trimEnd()}\n\n${sig ? `${sig.text}\n\n` : ''}${k}\n\n${zitat(o.text)}\n`;
+  const text = e.ohneZitat ? `${e.text.trimEnd()}\n${sig ? `\n${sig.text}\n` : ''}` : `${e.text.trimEnd()}\n\n${sig ? `${sig.text}\n\n` : ''}${k}\n\n${zitat(o.text)}\n`;
   const zitatHtml = o.html ?? `<div>${esc(o.text).replace(/\n/g, '<br>')}</div>`;
-  const h = html(`${absaetze(e.text.trimEnd())}<div><br></div>${sig ? sig.html : ''}<div><br><blockquote type="cite"><div>${esc(k)}</div><br>${zitatHtml}</blockquote></div><br>`);
+  const h = html(
+    e.ohneZitat
+      ? `${absaetze(e.text.trimEnd())}${sig ? `<div><br></div>${sig.html}` : ''}`
+      : `${absaetze(e.text.trimEnd())}<div><br></div>${sig ? sig.html : ''}<div><br><blockquote type="cite"><div>${esc(k)}</div><br>${zitatHtml}</blockquote></div><br>`,
+  );
   return baue({
     from: { name: e.absender.name, address: e.absender.adresse },
     to: an.map((p) => ({ name: p.name ?? '', address: p.address })),

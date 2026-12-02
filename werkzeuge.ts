@@ -3,7 +3,7 @@ import { baueDokument, type PdfRenderer } from './pdf.ts';
 import { join } from 'node:path';
 import PostalMime from 'postal-mime';
 import { Strukturiert, WerkzeugFehler, type Aufrufer, type Werkzeug } from './typen.ts';
-import { baueAntwort, baueNeu, baueRoh, ENTWURF_KOPF, entwurfKennung, ersetzeText, signaturTeil, type Absender, type Anhang, type Original, type Person } from './bau.ts';
+import { baueAntwort, baueNeu, baueRoh, ENTWURF_KOPF, entwurfKennung, ersetzeText, kuerzeOriginal, signaturTeil, zitatAnwenden, type Absender, type Anhang, type Original, type Person, type ZitatWahl } from './bau.ts';
 import { leseTriage, merkeTriage, normId, zaehleAlle } from './triage.ts';
 import { ImapVerbindung, type ImapLike, type ImapNachricht, type ImapSuche, type Umschlag } from './imap.ts';
 import { werkzeugKontext } from './imapzeit.ts';
@@ -77,6 +77,26 @@ function liste(a: Record<string, unknown>, k: string): string[] {
   if (!Array.isArray(l) || l.some((x) => typeof x !== 'string')) throw new WerkzeugFehler(`${k} muss eine Liste von Texten sein`);
   return (l as string[]).filter(Boolean);
 }
+/**
+ * Argument zitat: "voll" (Vorgabe), "ohne" oder eine Liste von Teiltexten. Fehlertexte nennen nie den Inhalt eines
+ * Eintrags, nur seine Nummer.
+ */
+export function zitatWahl(a: Record<string, unknown>): ZitatWahl {
+  const v = a.zitat;
+  if (v === undefined || v === null || v === 'voll') return { art: 'voll' };
+  if (v === 'ohne') return { art: 'ohne' };
+  if (!Array.isArray(v) || !v.length) throw new WerkzeugFehler('zitat muss "voll", "ohne" oder eine Liste von Teiltexten sein');
+  const teile = v.map((x, i) => {
+    if (typeof x !== 'string' || !x.trim()) throw new WerkzeugFehler(`zitat: Eintrag ${i + 1} muss ein nichtleerer Text sein`);
+    return x.trim();
+  });
+  return { art: 'kuerzen', teile };
+}
+const zitatSchema = {
+  description:
+    'Zitat des Originals: "voll" (Standard), "ohne" (kein Zitat, Verlauf bleibt) oder eine Liste von Teiltexten. Bei einer Liste fällt jede Zeile des Zitats weg, die einen der Teiltexte enthält (Groß und Klein egal). Trifft ein Teiltext keine Zeile, legt das Werkzeug nichts ab. Das HTML-Zitat wird dann aus dem Text neu gebaut.',
+  oneOf: [{ type: 'string', enum: ['voll', 'ohne'] }, { type: 'array', items: { type: 'string', minLength: 1 }, minItems: 1 }],
+};
 const ADRESSE = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
 /** Text für eine Kopfzeile (Betreff): CR und LF werden abgelehnt, nicht still durch Leerzeichen ersetzt. */
 const KOPF_UMBRUCH = /[\r\n\u2028\u2029]/;
@@ -477,7 +497,7 @@ export function mailWerkzeuge(o: MailOrt): Werkzeug[] {
     },
     {
       name: 'mail_antwort_entwurf',
-      beschreibung: 'Antwort-Entwurf im Verlauf (In-Reply-To, References, Zitat, Signatur) in den Entwürfe-Ordner legen. Sendet nicht.',
+      beschreibung: 'Antwort-Entwurf im Verlauf (In-Reply-To, References, Zitat, Signatur) in den Entwürfe-Ordner legen. Mit zitat lässt sich das Zitat weglassen oder um Zeilen kürzen, der Verlauf bleibt. Sendet nicht.',
       schema: {
         type: 'object',
         properties: {
@@ -488,6 +508,7 @@ export function mailWerkzeuge(o: MailOrt): Werkzeug[] {
           allen: { type: 'boolean', description: 'Allen antworten, Standard false' },
           signatur: { type: 'boolean', description: 'Signatur anhängen, Standard true' },
           anhaenge: pfadListe,
+          zitat: zitatSchema,
         },
         required: ['uid', 'text'],
       },
@@ -495,15 +516,17 @@ export function mailWerkzeuge(o: MailOrt): Werkzeug[] {
         const k = konto(a);
         const uid = zahl(a, 'uid', null);
         const text = str(a, 'text', true);
+        const wahl = zitatWahl(a);
         const dateien = dateienLesen(liste(a, 'anhaenge'));
         return k.verbindung.mit(async (c) => {
           const pfad = await ordnerPruefen(k, c, str(a, 'ordner') ?? 'INBOX');
           const { p } = await imOrdner(c, pfad, () => hole(c, uid));
           const o = original(p);
           const imGesendet = await istGesendetOrdner(k, c, pfad);
-          const roh = await baueAntwort({ original: o, absender: k.absender, text, allen: bool(a, 'allen', false), signatur: bool(a, 'signatur', true), anhaenge: dateien, session: wer.session, imGesendet });
+          const gekuerzt = wahl.art === 'kuerzen' ? kuerzeOriginal(o, wahl.teile) : null;
+          const roh = await baueAntwort({ original: gekuerzt?.original ?? o, absender: k.absender, text, allen: bool(a, 'allen', false), signatur: bool(a, 'signatur', true), anhaenge: dateien, session: wer.session, imGesendet, ohneZitat: wahl.art === 'ohne' });
           const r = await ablegen(k, c, roh);
-          return { entwurf: r, betreff: o.betreff, im_verlauf: !!o.messageId, anhaenge: dateien.map((d) => d.name), karten_hinweis: kartenHinweis(k.name, r, 'antwort') };
+          return { entwurf: r, betreff: o.betreff, im_verlauf: !!o.messageId, zitat: wahl.art, ...(gekuerzt ? { zitat_treffer: gekuerzt.treffer } : {}), anhaenge: dateien.map((d) => d.name), karten_hinweis: kartenHinweis(k.name, r, 'antwort') };
         });
       },
     },
@@ -543,7 +566,7 @@ export function mailWerkzeuge(o: MailOrt): Werkzeug[] {
     },
     {
       name: 'mail_entwurf_aendern',
-      beschreibung: 'Entwurf ändern: neu ablegen, danach den alten löschen. Neuer Text ersetzt den Text vor Signatur und Zitat, das Zitat bleibt immer. Erkennt das Werkzeug die Signatur nicht oder weicht sie von der eingestellten ab, setzt es die aktuelle neu ein (signatur_neu_gesetzt), auch ohne text. Bestehende Anhänge bleiben, außer anhaenge_behalten ist false.',
+      beschreibung: 'Entwurf ändern: neu ablegen, danach den alten löschen. Neuer Text ersetzt den Text vor Signatur und Zitat. Das Zitat bleibt, außer zitat sagt "ohne" oder eine Liste von Teiltexten (dann fallen deren Zeilen weg, auch ohne text). In-Reply-To und References bleiben immer. Erkennt das Werkzeug die Signatur nicht oder weicht sie von der eingestellten ab, setzt es die aktuelle neu ein (signatur_neu_gesetzt), auch ohne text. Bestehende Anhänge bleiben, außer anhaenge_behalten ist false.',
       schema: {
         type: 'object',
         properties: {
@@ -555,12 +578,14 @@ export function mailWerkzeuge(o: MailOrt): Werkzeug[] {
           cc: adrListe('Neue Kopie-Empfänger, ersetzt die alten'),
           anhaenge: pfadListe,
           anhaenge_behalten: { type: 'boolean', description: 'Standard true' },
+          zitat: zitatSchema,
         },
         required: ['uid'],
       },
       aufruf: async (a, wer) => {
         const k = konto(a);
         const uid = zahl(a, 'uid', null);
+        const wahl = zitatWahl(a);
         const neueDateien = dateienLesen(liste(a, 'anhaenge'));
         return k.verbindung.mit(async (c) => {
           const d = await drafts(k, c);
@@ -569,7 +594,8 @@ export function mailWerkzeuge(o: MailOrt): Werkzeug[] {
             if (!n.flags?.has('\\Draft')) throw new WerkzeugFehler(`UID ${uid} ist kein Entwurf`);
             const o = original(p);
             const t = str(a, 'text');
-            const inhalt = ersetzeText({ text: p.text ?? '', html: p.html ?? null }, t, signaturTeil(k.absender, true));
+            const gekuerzt = zitatAnwenden({ text: p.text ?? '', html: p.html ?? null }, wahl);
+            const inhalt = ersetzeText(gekuerzt.alt, t, signaturTeil(k.absender, true));
             const alte = bool(a, 'anhaenge_behalten', true) ? p.attachments.map((x) => ({ name: x.filename ?? 'anhang', inhalt: bytes(x.content), typ: x.mimeType })) : [];
             const an = a.an === undefined ? o.an : personen(a, 'an');
             const cc = a.cc === undefined ? o.cc : personen(a, 'cc');
@@ -578,7 +604,7 @@ export function mailWerkzeuge(o: MailOrt): Werkzeug[] {
             if (!r) throw new WerkzeugFehler('Neuer Entwurf ließ sich nicht ablegen, der alte bleibt');
             const geloescht = await entfernen(k, c, uid);
             const e = { ordner: d, uid: typeof r.uid === 'number' ? r.uid : null, ...nurKennung(roh) };
-            return { entwurf: e, karten_hinweis: kartenHinweis(k.name, e, p.inReplyTo ? 'antwort' : 'neu'), alter_geloescht: geloescht, signatur_und_zitat_behalten: inhalt.behalten && inhalt.zitatBehalten, signatur_neu_gesetzt: inhalt.signaturNeu, zitat_behalten: inhalt.zitatBehalten };
+            return { entwurf: e, karten_hinweis: kartenHinweis(k.name, e, p.inReplyTo ? 'antwort' : 'neu'), alter_geloescht: geloescht, signatur_und_zitat_behalten: inhalt.behalten && inhalt.zitatBehalten, signatur_neu_gesetzt: inhalt.signaturNeu, zitat_behalten: inhalt.zitatBehalten, zitat: wahl.art, ...(wahl.art === 'kuerzen' ? { zitat_treffer: gekuerzt.treffer } : {}) };
           });
         });
       },
