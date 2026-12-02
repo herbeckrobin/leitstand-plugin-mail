@@ -1991,7 +1991,7 @@ var require_indexes = __commonJS((exports, module) => {
 
 // node_modules/thread-stream/index.js
 var require_thread_stream = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-imapzeit/node_modules/thread-stream";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mailzitat/node_modules/thread-stream";
   var { version } = require_package();
   var { EventEmitter } = __require("events");
   var { Worker } = __require("worker_threads");
@@ -2553,7 +2553,7 @@ var require_thread_stream = __commonJS((exports, module) => {
 
 // node_modules/pino/lib/transport.js
 var require_transport = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-imapzeit/node_modules/pino/lib";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mailzitat/node_modules/pino/lib";
   var { createRequire } = __require("module");
   var { existsSync } = __require("fs");
   var getCallers = require_caller();
@@ -110336,6 +110336,66 @@ async function baue(opt) {
   return new mail_composer_default(opt).compile().build();
 }
 var anhaenge = (a) => a.map((x) => ({ filename: x.name, content: x.inhalt, ...x.typ ? { contentType: x.typ } : {}, ...x.cid ? { cid: x.cid, contentDisposition: "inline" } : {} }));
+var zeilenForm = (s) => vergleich(s).toLowerCase();
+function filtereZeilen(zeilen, teile) {
+  const muster = teile.map(zeilenForm);
+  const treffer = muster.map(() => 0);
+  const bleibt = zeilen.filter((z) => {
+    const f = zeilenForm(z);
+    let weg = false;
+    muster.forEach((m, i4) => {
+      if (f.includes(m)) {
+        treffer[i4]++;
+        weg = true;
+      }
+    });
+    return !weg;
+  });
+  return { zeilen: bleibt, treffer };
+}
+function pruefeTreffer(treffer) {
+  const leer = treffer.findIndex((n) => n === 0);
+  if (leer >= 0)
+    throw new WerkzeugFehler(`zitat: Eintrag ${leer + 1} trifft keine Zeile des Zitats, nichts abgelegt`);
+}
+var zitatBlockHtml = (zeilen) => `<div><br><blockquote type="cite">${zeilen.map((z) => z ? `<div>${esc(z.replace(/^> ?/, ""))}</div>` : "<div><br></div>").join("")}</blockquote></div><br>`;
+function kuerzeOriginal(o, teile) {
+  const t2 = filtereZeilen(o.text.replace(/\r\n/g, `
+`).split(`
+`), teile);
+  const h = o.html ? filtereZeilen(htmlZuText(o.html).split(`
+`), teile) : null;
+  const treffer = t2.treffer.map((n, i4) => Math.max(n, h?.treffer[i4] ?? 0));
+  pruefeTreffer(treffer);
+  return { original: { ...o, text: t2.zeilen.join(`
+`), html: h ? `<div>${h.zeilen.map(esc).join("<br>")}</div>` : null }, treffer };
+}
+function zitatAnwenden(alt, wahl) {
+  if (wahl.art === "voll")
+    return { alt, treffer: [] };
+  const t2 = alt.text.replace(/\r\n/g, `
+`);
+  const zt = zitatStartText(t2);
+  const zh = alt.html ? zitatStartHtml(alt.html) : -1;
+  const htmlEnde = alt.html ? alt.html.lastIndexOf("</body>") >= 0 ? alt.html.lastIndexOf("</body>") : alt.html.length : 0;
+  if (wahl.art === "ohne") {
+    const text5 = zt >= 0 ? `${t2.slice(0, zt).trimEnd()}
+` : alt.text;
+    const h2 = alt.html && zh >= 0 ? alt.html.slice(0, zh) + alt.html.slice(htmlEnde) : alt.html;
+    return { alt: { text: text5, html: h2 }, treffer: [] };
+  }
+  const nT = zt >= 0 ? filtereZeilen(t2.slice(zt).trimEnd().split(`
+`), wahl.teile) : null;
+  const nH = alt.html && zh >= 0 ? filtereZeilen(htmlZuText(alt.html.slice(zh, htmlEnde)).split(`
+`), wahl.teile) : null;
+  const treffer = wahl.teile.map((_2, i4) => Math.max(nT?.treffer[i4] ?? 0, nH?.treffer[i4] ?? 0));
+  pruefeTreffer(treffer);
+  const text4 = nT ? `${t2.slice(0, zt)}${nT.zeilen.join(`
+`)}
+` : alt.text;
+  const h = alt.html && nH ? alt.html.slice(0, zh) + zitatBlockHtml(nH.zeilen) + alt.html.slice(htmlEnde) : alt.html;
+  return { alt: { text: text4, html: h }, treffer };
+}
 function baueAntwort(e) {
   const o = e.original;
   const { an, cc } = empfaenger(o, e.absender.adresse, e.allen, e.imGesendet);
@@ -110343,7 +110403,10 @@ function baueAntwort(e) {
   const von = o.von ?? { address: "" };
   const k = kopfzeile(o.datum ?? new Date, von.name ?? "", von.address);
   const sig = signaturTeil(e.absender, e.signatur);
-  const text4 = `${e.text.trimEnd()}
+  const text4 = e.ohneZitat ? `${e.text.trimEnd()}
+${sig ? `
+${sig.text}
+` : ""}` : `${e.text.trimEnd()}
 
 ${sig ? `${sig.text}
 
@@ -110352,7 +110415,7 @@ ${sig ? `${sig.text}
 ${zitat(o.text)}
 `;
   const zitatHtml = o.html ?? `<div>${esc(o.text).replace(/\n/g, "<br>")}</div>`;
-  const h = html(`${absaetze(e.text.trimEnd())}<div><br></div>${sig ? sig.html : ""}<div><br><blockquote type="cite"><div>${esc(k)}</div><br>${zitatHtml}</blockquote></div><br>`);
+  const h = html(e.ohneZitat ? `${absaetze(e.text.trimEnd())}${sig ? `<div><br></div>${sig.html}` : ""}` : `${absaetze(e.text.trimEnd())}<div><br></div>${sig ? sig.html : ""}<div><br><blockquote type="cite"><div>${esc(k)}</div><br>${zitatHtml}</blockquote></div><br>`);
   return baue({
     from: { name: e.absender.name, address: e.absender.adresse },
     to: an.map((p) => ({ name: p.name ?? "", address: p.address })),
@@ -110577,6 +110640,25 @@ function liste(a, k) {
     throw new WerkzeugFehler(`${k} muss eine Liste von Texten sein`);
   return l.filter(Boolean);
 }
+function zitatWahl(a) {
+  const v2 = a.zitat;
+  if (v2 === undefined || v2 === null || v2 === "voll")
+    return { art: "voll" };
+  if (v2 === "ohne")
+    return { art: "ohne" };
+  if (!Array.isArray(v2) || !v2.length)
+    throw new WerkzeugFehler('zitat muss "voll", "ohne" oder eine Liste von Teiltexten sein');
+  const teile = v2.map((x, i4) => {
+    if (typeof x !== "string" || !x.trim())
+      throw new WerkzeugFehler(`zitat: Eintrag ${i4 + 1} muss ein nichtleerer Text sein`);
+    return x.trim();
+  });
+  return { art: "kuerzen", teile };
+}
+var zitatSchema = {
+  description: 'Zitat des Originals: "voll" (Standard), "ohne" (kein Zitat, Verlauf bleibt) oder eine Liste von Teiltexten. Bei einer Liste f\xE4llt jede Zeile des Zitats weg, die einen der Teiltexte enth\xE4lt (Gro\xDF und Klein egal). Trifft ein Teiltext keine Zeile, legt das Werkzeug nichts ab. Das HTML-Zitat wird dann aus dem Text neu gebaut.',
+  oneOf: [{ type: "string", enum: ["voll", "ohne"] }, { type: "array", items: { type: "string", minLength: 1 }, minItems: 1 }]
+};
 var ADRESSE = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
 var KOPF_UMBRUCH = /[\r\n\u2028\u2029]/;
 function kopfText(a, k, pflicht = false) {
@@ -110962,7 +111044,7 @@ function mailWerkzeuge(o) {
     },
     {
       name: "mail_antwort_entwurf",
-      beschreibung: "Antwort-Entwurf im Verlauf (In-Reply-To, References, Zitat, Signatur) in den Entw\xFCrfe-Ordner legen. Sendet nicht.",
+      beschreibung: "Antwort-Entwurf im Verlauf (In-Reply-To, References, Zitat, Signatur) in den Entw\xFCrfe-Ordner legen. Mit zitat l\xE4sst sich das Zitat weglassen oder um Zeilen k\xFCrzen, der Verlauf bleibt. Sendet nicht.",
       schema: {
         type: "object",
         properties: {
@@ -110972,7 +111054,8 @@ function mailWerkzeuge(o) {
           text: { type: "string", description: "Antworttext inklusive Gru\xDF und Vorname, die Signatur kommt danach automatisch" },
           allen: { type: "boolean", description: "Allen antworten, Standard false" },
           signatur: { type: "boolean", description: "Signatur anh\xE4ngen, Standard true" },
-          anhaenge: pfadListe
+          anhaenge: pfadListe,
+          zitat: zitatSchema
         },
         required: ["uid", "text"]
       },
@@ -110980,15 +111063,17 @@ function mailWerkzeuge(o) {
         const k = konto(a);
         const uid = zahl2(a, "uid", null);
         const text4 = str(a, "text", true);
+        const wahl = zitatWahl(a);
         const dateien = dateienLesen(liste(a, "anhaenge"));
         return k.verbindung.mit(async (c) => {
           const pfad = await ordnerPruefen(k, c, str(a, "ordner") ?? "INBOX");
           const { p } = await imOrdner(c, pfad, () => hole(c, uid));
           const o2 = original(p);
           const imGesendet = await istGesendetOrdner(k, c, pfad);
-          const roh = await baueAntwort({ original: o2, absender: k.absender, text: text4, allen: bool(a, "allen", false), signatur: bool(a, "signatur", true), anhaenge: dateien, session: wer.session, imGesendet });
+          const gekuerzt = wahl.art === "kuerzen" ? kuerzeOriginal(o2, wahl.teile) : null;
+          const roh = await baueAntwort({ original: gekuerzt?.original ?? o2, absender: k.absender, text: text4, allen: bool(a, "allen", false), signatur: bool(a, "signatur", true), anhaenge: dateien, session: wer.session, imGesendet, ohneZitat: wahl.art === "ohne" });
           const r = await ablegen(k, c, roh);
-          return { entwurf: r, betreff: o2.betreff, im_verlauf: !!o2.messageId, anhaenge: dateien.map((d) => d.name), karten_hinweis: kartenHinweis(k.name, r, "antwort") };
+          return { entwurf: r, betreff: o2.betreff, im_verlauf: !!o2.messageId, zitat: wahl.art, ...gekuerzt ? { zitat_treffer: gekuerzt.treffer } : {}, anhaenge: dateien.map((d) => d.name), karten_hinweis: kartenHinweis(k.name, r, "antwort") };
         });
       }
     },
@@ -111029,7 +111114,7 @@ function mailWerkzeuge(o) {
     },
     {
       name: "mail_entwurf_aendern",
-      beschreibung: "Entwurf \xE4ndern: neu ablegen, danach den alten l\xF6schen. Neuer Text ersetzt den Text vor Signatur und Zitat, das Zitat bleibt immer. Erkennt das Werkzeug die Signatur nicht oder weicht sie von der eingestellten ab, setzt es die aktuelle neu ein (signatur_neu_gesetzt), auch ohne text. Bestehende Anh\xE4nge bleiben, au\xDFer anhaenge_behalten ist false.",
+      beschreibung: 'Entwurf \xE4ndern: neu ablegen, danach den alten l\xF6schen. Neuer Text ersetzt den Text vor Signatur und Zitat. Das Zitat bleibt, au\xDFer zitat sagt "ohne" oder eine Liste von Teiltexten (dann fallen deren Zeilen weg, auch ohne text). In-Reply-To und References bleiben immer. Erkennt das Werkzeug die Signatur nicht oder weicht sie von der eingestellten ab, setzt es die aktuelle neu ein (signatur_neu_gesetzt), auch ohne text. Bestehende Anh\xE4nge bleiben, au\xDFer anhaenge_behalten ist false.',
       schema: {
         type: "object",
         properties: {
@@ -111040,13 +111125,15 @@ function mailWerkzeuge(o) {
           an: adrListe("Neue Empf\xE4nger, ersetzt die alten"),
           cc: adrListe("Neue Kopie-Empf\xE4nger, ersetzt die alten"),
           anhaenge: pfadListe,
-          anhaenge_behalten: { type: "boolean", description: "Standard true" }
+          anhaenge_behalten: { type: "boolean", description: "Standard true" },
+          zitat: zitatSchema
         },
         required: ["uid"]
       },
       aufruf: async (a, wer) => {
         const k = konto(a);
         const uid = zahl2(a, "uid", null);
+        const wahl = zitatWahl(a);
         const neueDateien = dateienLesen(liste(a, "anhaenge"));
         return k.verbindung.mit(async (c) => {
           const d = await drafts(k, c);
@@ -111056,7 +111143,8 @@ function mailWerkzeuge(o) {
               throw new WerkzeugFehler(`UID ${uid} ist kein Entwurf`);
             const o2 = original(p);
             const t2 = str(a, "text");
-            const inhalt = ersetzeText({ text: p.text ?? "", html: p.html ?? null }, t2, signaturTeil(k.absender, true));
+            const gekuerzt = zitatAnwenden({ text: p.text ?? "", html: p.html ?? null }, wahl);
+            const inhalt = ersetzeText(gekuerzt.alt, t2, signaturTeil(k.absender, true));
             const alte = bool(a, "anhaenge_behalten", true) ? p.attachments.map((x) => ({ name: x.filename ?? "anhang", inhalt: bytes(x.content), typ: x.mimeType })) : [];
             const an = a.an === undefined ? o2.an : personen(a, "an");
             const cc = a.cc === undefined ? o2.cc : personen(a, "cc");
@@ -111066,7 +111154,7 @@ function mailWerkzeuge(o) {
               throw new WerkzeugFehler("Neuer Entwurf lie\xDF sich nicht ablegen, der alte bleibt");
             const geloescht = await entfernen(k, c, uid);
             const e = { ordner: d, uid: typeof r.uid === "number" ? r.uid : null, ...nurKennung(roh) };
-            return { entwurf: e, karten_hinweis: kartenHinweis(k.name, e, p.inReplyTo ? "antwort" : "neu"), alter_geloescht: geloescht, signatur_und_zitat_behalten: inhalt.behalten && inhalt.zitatBehalten, signatur_neu_gesetzt: inhalt.signaturNeu, zitat_behalten: inhalt.zitatBehalten };
+            return { entwurf: e, karten_hinweis: kartenHinweis(k.name, e, p.inReplyTo ? "antwort" : "neu"), alter_geloescht: geloescht, signatur_und_zitat_behalten: inhalt.behalten && inhalt.zitatBehalten, signatur_neu_gesetzt: inhalt.signaturNeu, zitat_behalten: inhalt.zitatBehalten, zitat: wahl.art, ...wahl.art === "kuerzen" ? { zitat_treffer: gekuerzt.treffer } : {} };
           });
         });
       }
@@ -111317,7 +111405,7 @@ function mailWerkzeuge(o) {
 
 // server.ts
 var PROTOKOLL = "2025-03-26";
-var VERSION = "1.5.5";
+var VERSION = "1.6.0";
 var WER = { session: "plugin-mail" };
 var lokaleWerkzeuge = (w) => w.map((x) => ({ ...x, name: x.name.replace(/^mail_/, "") }));
 async function verarbeite(defs, msg) {
