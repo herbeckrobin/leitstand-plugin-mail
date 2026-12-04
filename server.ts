@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { baueKonten, leseKonten, lesePasswoerter, type ImapFabrik } from './konten.ts';
 import { imapFlow } from './imap.ts';
 import { stoerungen } from './imapzeit.ts';
+import { sucheZustelltest } from './zustelltest.ts';
 import { sichererName } from './pfade.ts';
 import { textRenderer } from './pdf-text.ts';
 import { MailSignal, NACHHOL_DATEI, PUFFER_DATEI } from './signal.ts';
@@ -18,7 +19,7 @@ import { mailWerkzeuge } from './werkzeuge.ts';
 // Der Text einer Meldung enthält nur Kontoname und Zahlen, nie Betreff, Adresse oder Inhalt.
 
 const PROTOKOLL = '2025-03-26';
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 
 /** Zahlen des Ereignisses mail.neu, Form wie im Vertrag mit dem Kern (mailNeuDaten). */
 export interface MailNeuDaten {
@@ -175,6 +176,7 @@ if (import.meta.main) {
     triage: () => ({ an: /^(true|1|ja)$/i.test(process.env.PLUGIN_TRIAGE_AN?.trim() ?? ''), taktMin: Math.min(1440, Math.max(1, Number(process.env.PLUGIN_TRIAGE_TAKT_MIN) || 10)) }),
     log,
     stoerungen: () => stoerungen.nimm(),
+    zustelltest: (jetzt) => sucheZustelltest(baueKonten(process.env, fabrik), jetzt),
   });
   const defs = [...alle, taktWerkzeug(takt)];
   const waechter = starteWaechter({ env: process.env, daten, log, signal, melde: (art, text, daten) => schreibe({ jsonrpc: '2.0', method: 'notifications/leitstand/ereignis', params: { art, text, daten } }) });

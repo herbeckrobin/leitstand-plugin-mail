@@ -1991,7 +1991,7 @@ var require_indexes = __commonJS((exports, module) => {
 
 // node_modules/thread-stream/index.js
 var require_thread_stream = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mailzitat/node_modules/thread-stream";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mwprobe/node_modules/thread-stream";
   var { version } = require_package();
   var { EventEmitter } = __require("events");
   var { Worker } = __require("worker_threads");
@@ -2553,7 +2553,7 @@ var require_thread_stream = __commonJS((exports, module) => {
 
 // node_modules/pino/lib/transport.js
 var require_transport = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mailzitat/node_modules/pino/lib";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mwprobe/node_modules/pino/lib";
   var { createRequire } = __require("module");
   var { existsSync } = __require("fs");
   var getCallers = require_caller();
@@ -50463,6 +50463,66 @@ function baueKonten(env = process.env, fabrik = imapFlow, zeitOrt = standardZeit
       },
       nichtBereit: () => pass ? null : p.ok ? `Kein Passwort f\xFCr Konto ${c.name} in der Einstellung passwoerter` : p.fehler
     };
+  });
+}
+
+// zustelltest.ts
+var ZUSTELLTEST_ABSENDER = "mail-watch@robinherbeck.com";
+var ZUSTELLTEST_SCHWELLE_H = 26;
+var ZUSTELLTEST_KONTO = "google";
+var ZUSTELLTEST_ORDNER = "[Gmail]/Alle Nachrichten";
+var ZUSTELLTEST_STELLE = "mail.zustelltest";
+var ZUSTELLTEST_TAKT_MS = 60 * 60 * 1000;
+var ZUSTELLTEST_STAND_DATEI = "zustelltest-stand.json";
+var BETREFF = /^mail-watch Zustelltest mw[0-9a-f]{16}/;
+var TAG_MS = 24 * 3600000;
+var SUCHFENSTER_MS = 3 * TAG_MS;
+function istTestmail(u) {
+  const von = u?.from?.some((a) => (a.address ?? "").trim().toLowerCase() === ZUSTELLTEST_ABSENDER) ?? false;
+  return von && BETREFF.test((u?.subject ?? "").trim());
+}
+var zeitpunkt = (v) => {
+  const t = v === undefined ? NaN : new Date(v).getTime();
+  return Number.isNaN(t) ? null : t;
+};
+function juengsteTestmail(mails) {
+  let beste = null;
+  for (const m of mails) {
+    if (!istTestmail(m.envelope))
+      continue;
+    const t = zeitpunkt(m.internalDate);
+    if (t !== null && (beste === null || t > beste))
+      beste = t;
+  }
+  return beste;
+}
+function zustelltestText(juengste, jetzt) {
+  if (juengste === null)
+    return "Zustelltest: keine Testmail von mail-watch gefunden";
+  const alter = (jetzt - juengste) / 3600000;
+  if (alter <= ZUSTELLTEST_SCHWELLE_H)
+    return null;
+  return `Zustelltest: j\xFCngste Testmail von mail-watch ist ${Math.floor(alter)} Stunden alt`;
+}
+async function sucheZustelltest(konten, jetzt) {
+  const k = konten.find((x) => x.name === ZUSTELLTEST_KONTO);
+  if (!k)
+    throw new Error(`Konto ${ZUSTELLTEST_KONTO} fehlt`);
+  const f = k.nichtBereit?.();
+  if (f)
+    throw new Error(f);
+  return k.verbindung.mit(async (c) => {
+    const lock = await c.getMailboxLock(ZUSTELLTEST_ORDNER);
+    try {
+      const uids = await c.search({ from: ZUSTELLTEST_ABSENDER, since: new Date(jetzt - SUCHFENSTER_MS) }, { uid: true }) || [];
+      const mails = [];
+      if (uids.length)
+        for await (const n of c.fetch(uids, { uid: true, envelope: true, internalDate: true }, { uid: true }))
+          mails.push(n);
+      return juengsteTestmail(mails);
+    } finally {
+      lock.release();
+    }
   });
 }
 
@@ -98489,6 +98549,7 @@ class MailTakt {
   ort;
   nachholLetzter = 0;
   nachholGerade = false;
+  zustellGeladen = null;
   triageLetzter = 0;
   stand = null;
   kopfe = new Map;
@@ -98512,7 +98573,10 @@ class MailTakt {
       this.ort.signal.melde(undefined, e.jetzt);
       if (!e.klappeZu && e.jetzt - this.nachholLetzter >= NACHHOL_TAKT_MS && !this.nachholGerade)
         this.nachholLauf(e.jetzt);
+      const zustellStoerung = e.klappeZu ? null : await this.zustelltestLauf(e.jetzt);
       const stoerungen2 = (this.ort.stoerungen?.() ?? []).map((s) => ({ art: "stoerung", stelle: s.stelle, text: kuerze(s.text, 300) }));
+      if (zustellStoerung)
+        stoerungen2.push({ art: "stoerung", stelle: ZUSTELLTEST_STELLE, text: kuerze(zustellStoerung, 300) });
       const erledigt = await this.entwurfPruefer(e, stoerungen2);
       const triage = await this.triage(e, stoerungen2);
       const modell = triage.filter((a) => a.art === "modell").slice(0, MAX_MODELL_JE_TAKT);
@@ -98535,6 +98599,38 @@ class MailTakt {
       this.ort.log(`Nachholen: ${e instanceof Error ? e.name : "Fehler"}`);
     } finally {
       this.nachholGerade = false;
+    }
+  }
+  zustellPfad = () => join3(this.ort.daten, ZUSTELLTEST_STAND_DATEI);
+  zustellLetzter() {
+    if (this.zustellGeladen === null) {
+      let t2 = 0;
+      try {
+        const j = objekt(JSON.parse(readFileSync3(this.zustellPfad(), "utf8")));
+        if (typeof j?.letzter === "number")
+          t2 = j.letzter;
+      } catch {}
+      this.zustellGeladen = t2;
+    }
+    return this.zustellGeladen;
+  }
+  async zustelltestLauf(jetzt) {
+    if (!this.ort.zustelltest || jetzt - this.zustellLetzter() < ZUSTELLTEST_TAKT_MS)
+      return null;
+    this.zustellGeladen = jetzt;
+    try {
+      mkdirSync2(this.ort.daten, { recursive: true });
+      writeFileSync2(this.zustellPfad(), JSON.stringify({ letzter: jetzt }), { mode: 384 });
+    } catch {
+      this.ort.log("Zustelltest: Stand nicht gespeichert");
+    }
+    try {
+      const text4 = zustelltestText(await this.ort.zustelltest(jetzt), jetzt);
+      this.ort.log(`Zustelltest ${new Date(jetzt).toISOString()} ${text4 ? "St\xF6rung" : "ok"}`);
+      return text4;
+    } catch (err) {
+      this.ort.log(`Zustelltest: ${err instanceof Error ? err.name : "Fehler"}`);
+      return null;
     }
   }
   async entwurfPruefer(e, stoerungen2) {
@@ -111405,7 +111501,7 @@ function mailWerkzeuge(o) {
 
 // server.ts
 var PROTOKOLL = "2025-03-26";
-var VERSION = "1.6.0";
+var VERSION = "1.7.0";
 var WER = { session: "plugin-mail" };
 var lokaleWerkzeuge = (w) => w.map((x) => ({ ...x, name: x.name.replace(/^mail_/, "") }));
 async function verarbeite(defs, msg) {
@@ -111535,7 +111631,8 @@ if (import.meta.main) {
     },
     triage: () => ({ an: /^(true|1|ja)$/i.test(process.env.PLUGIN_TRIAGE_AN?.trim() ?? ""), taktMin: Math.min(1440, Math.max(1, Number(process.env.PLUGIN_TRIAGE_TAKT_MIN) || 10)) }),
     log: log3,
-    stoerungen: () => stoerungen.nimm()
+    stoerungen: () => stoerungen.nimm(),
+    zustelltest: (jetzt) => sucheZustelltest(baueKonten(process.env, fabrik), jetzt)
   });
   const defs = [...alle, taktWerkzeug(takt)];
   const waechter = starteWaechter({ env: process.env, daten, log: log3, signal, melde: (art, text4, daten2) => schreibe({ jsonrpc: "2.0", method: "notifications/leitstand/ereignis", params: { art, text: text4, daten: daten2 } }) });

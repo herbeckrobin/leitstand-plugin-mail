@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path';
 import type { MailSignal } from './signal.ts';
 import { WerkzeugFehler, type Werkzeug } from './typen.ts';
+import { ZUSTELLTEST_STAND_DATEI, ZUSTELLTEST_STELLE, ZUSTELLTEST_TAKT_MS, zustelltestText } from './zustelltest.ts';
 
 // Takt des Mail-Plugins (A-2346, Vertrag A-2282 mit dem Kern): der Kern ruft das Werkzeug takt alle paar Sekunden mit dem
 // Kontext, den die plugin.yml nennt, und führt die Aktionen aus, die zurückkommen. Hier liegen die Mail-Triage (vorher
@@ -334,6 +335,8 @@ export interface TaktOrt {
   log: (zeile: string) => void;
   /** Holt die gebuchten Störungen aus der IMAP-Schicht ab (imapzeit.ts). */
   stoerungen?: () => { stelle: string; text: string }[];
+  /** Eingangsdatum (ms) der jüngsten Testmail von mail-watch oder null, nur lesend (zustelltest.ts). Wirft bei IMAP-Fehlern. Fehlt es, gibt es keine Prüfung. */
+  zustelltest?: (jetzt: number) => Promise<number | null>;
 }
 
 type Kopf = { messageId: string | null; inReplyTo: string | null; betreff: string; empfaenger: string[]; datum: number | null };
@@ -376,6 +379,7 @@ const kopfAus = (k: Json): Kopf => ({
 export class MailTakt {
   private nachholLetzter = 0;
   private nachholGerade = false;
+  private zustellGeladen: number | null = null;
   private triageLetzter = 0;
   private stand: StandDatei | null = null;
   private kopfe = new Map<string, Kopf>();
@@ -400,8 +404,11 @@ export class MailTakt {
       this.ort.klappe.zu = e.klappeZu;
       this.ort.signal.melde(undefined, e.jetzt);
       if (!e.klappeZu && e.jetzt - this.nachholLetzter >= NACHHOL_TAKT_MS && !this.nachholGerade) void this.nachholLauf(e.jetzt);
+      // Vor dem Abholen der Störungen: ein Zeitlimit in der Zustelltest-Suche kommt so im selben Takt beim Kern an.
+      const zustellStoerung = e.klappeZu ? null : await this.zustelltestLauf(e.jetzt);
       // Abbrüche durch das IMAP-Zeitlimit (imapzeit.ts) kommen als Störung beim Kern an, auch wenn ein Werkzeug sie ausgelöst hat.
       const stoerungen: Aktion[] = (this.ort.stoerungen?.() ?? []).map((s) => ({ art: 'stoerung', stelle: s.stelle, text: kuerze(s.text, 300) }));
+      if (zustellStoerung) stoerungen.push({ art: 'stoerung', stelle: ZUSTELLTEST_STELLE, text: kuerze(zustellStoerung, 300) });
       const erledigt = await this.entwurfPruefer(e, stoerungen);
       const triage = await this.triage(e, stoerungen);
       const modell = triage.filter((a) => a.art === 'modell').slice(0, MAX_MODELL_JE_TAKT);
@@ -425,6 +432,48 @@ export class MailTakt {
       this.ort.log(`Nachholen: ${e instanceof Error ? e.name : 'Fehler'}`);
     } finally {
       this.nachholGerade = false;
+    }
+  }
+
+  // ---- Zustelltest (A-2888): stündlich die Testmail von mail-watch im Gmail-Konto suchen ----
+
+  private zustellPfad = (): string => join(this.ort.daten, ZUSTELLTEST_STAND_DATEI);
+
+  private zustellLetzter(): number {
+    if (this.zustellGeladen === null) {
+      let t = 0;
+      try {
+        const j = objekt(JSON.parse(readFileSync(this.zustellPfad(), 'utf8')));
+        if (typeof j?.letzter === 'number') t = j.letzter;
+      } catch {
+        // Fehlende oder kaputte Datei heißt: jetzt prüfen.
+      }
+      this.zustellGeladen = t;
+    }
+    return this.zustellGeladen;
+  }
+
+  /**
+   * Höchstens einmal je Stunde (Stand in zustelltest-stand.json, überlebt einen Neustart). Liefert den Störungstext, wenn die
+   * Testmail fehlt oder älter als die Schwelle ist. IMAP-Fehler sind keine Testmail-Störung: nur eine Logzeile, die Zeitlimit-
+   * Störung bucht imapzeit.ts. Der Kern entprellt gleiche Störungen selbst (Kennung aus Stelle, Frist stoerungFristMin).
+   */
+  private async zustelltestLauf(jetzt: number): Promise<string | null> {
+    if (!this.ort.zustelltest || jetzt - this.zustellLetzter() < ZUSTELLTEST_TAKT_MS) return null;
+    this.zustellGeladen = jetzt;
+    try {
+      mkdirSync(this.ort.daten, { recursive: true });
+      writeFileSync(this.zustellPfad(), JSON.stringify({ letzter: jetzt }), { mode: 0o600 });
+    } catch {
+      this.ort.log('Zustelltest: Stand nicht gespeichert');
+    }
+    try {
+      const text = zustelltestText(await this.ort.zustelltest(jetzt), jetzt);
+      this.ort.log(`Zustelltest ${new Date(jetzt).toISOString()} ${text ? 'Störung' : 'ok'}`);
+      return text;
+    } catch (err) {
+      this.ort.log(`Zustelltest: ${err instanceof Error ? err.name : 'Fehler'}`);
+      return null;
     }
   }
 
