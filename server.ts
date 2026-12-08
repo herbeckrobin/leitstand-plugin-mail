@@ -19,7 +19,7 @@ import { mailWerkzeuge } from './werkzeuge.ts';
 // Der Text einer Meldung enthält nur Kontoname und Zahlen, nie Betreff, Adresse oder Inhalt.
 
 const PROTOKOLL = '2025-03-26';
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 
 /** Zahlen des Ereignisses mail.neu, Form wie im Vertrag mit dem Kern (mailNeuDaten). */
 export interface MailNeuDaten {
@@ -57,7 +57,7 @@ export async function verarbeite(defs: Werkzeug[], msg: Json): Promise<Json | nu
       try {
         if (fremd.length) throw new WerkzeugFehler(`unbekanntes Argument: ${fremd.slice(0, 3).join(', ')}`);
         const r = await d.aufruf(a, WER);
-        if (r instanceof Strukturiert) return antwort({ content: [{ type: 'text', text: JSON.stringify(r.text) }], structuredContent: r.struktur });
+        if (r instanceof Strukturiert) return antwort({ content: [{ type: 'text', text: typeof r.text === 'string' ? r.text : JSON.stringify(r.text) }], structuredContent: r.struktur });
         return antwort({ content: [{ type: 'text', text: JSON.stringify(r) }] });
       } catch (e) {
         const text = e instanceof WerkzeugFehler ? e.message : `Interner Fehler: ${e instanceof Error ? e.message.slice(0, 200) : 'unbekannt'}`;
