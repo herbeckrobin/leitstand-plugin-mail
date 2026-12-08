@@ -1991,7 +1991,7 @@ var require_indexes = __commonJS((exports, module) => {
 
 // node_modules/thread-stream/index.js
 var require_thread_stream = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mwprobe/node_modules/thread-stream";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-entwurftext/node_modules/thread-stream";
   var { version } = require_package();
   var { EventEmitter } = __require("events");
   var { Worker } = __require("worker_threads");
@@ -2553,7 +2553,7 @@ var require_thread_stream = __commonJS((exports, module) => {
 
 // node_modules/pino/lib/transport.js
 var require_transport = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mwprobe/node_modules/pino/lib";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-entwurftext/node_modules/pino/lib";
   var { createRequire } = __require("module");
   var { existsSync } = __require("fs");
   var getCallers = require_caller();
@@ -110859,6 +110859,27 @@ var kopf = (n) => ({
   datum: iso(n.envelope?.date ?? n.internalDate),
   flags: [...n.flags ?? []].sort()
 });
+var HTML_VORSCHAU = 2000;
+function entwurfLesbar(k, inhalt) {
+  const adr2 = (l) => l.map((x) => x.name ? `${x.name} <${x.adresse}>` : x.adresse).join(", ");
+  const zeilen = ["gefunden", `uid: ${k.uid}`, `Betreff: ${k.betreff}`, `An: ${adr2(k.an)}`];
+  if (k.cc.length)
+    zeilen.push(`Cc: ${adr2(k.cc)}`);
+  zeilen.push(`Datum: ${k.datum ?? ""}`);
+  if (!inhalt)
+    return zeilen.join(`
+`);
+  zeilen.push("", "--- Text ---", inhalt.text);
+  if (inhalt.html !== null) {
+    const h = inhalt.html;
+    zeilen.push("", `--- HTML (html_laenge: ${h.length}${h.length > HTML_VORSCHAU ? `, gek\xFCrzt auf ${HTML_VORSCHAU} Zeichen` : ""}) ---`, h.slice(0, HTML_VORSCHAU));
+  }
+  zeilen.push("", `--- Anh\xE4nge (${inhalt.anhaenge.length}) ---`);
+  for (const a of inhalt.anhaenge)
+    zeilen.push(`${a.name ?? "(ohne Namen)"}, ${a.typ}, ${a.groesse} Bytes, inline: ${a.inline ? "ja" : "nein"}, cid: ${a.cid ?? "-"}`);
+  return zeilen.join(`
+`);
+}
 var ohneRe = (b) => b.replace(/^\s*((re|aw)\s*:\s*)+/i, "").trim();
 var MAX_NEUE = 50;
 var MAX_GESENDET = 20;
@@ -111411,10 +111432,11 @@ function mailWerkzeuge(o) {
             inhalt = {
               text: text4.length > MAX_TEXT ? text4.slice(0, MAX_TEXT) : text4,
               html: p.html ?? null,
-              anhaenge: p.attachments.map((x) => ({ name: x.filename ?? null, typ: x.mimeType, groesse: bytes(x.content).length, inline: x.disposition === "inline" }))
+              anhaenge: p.attachments.map((x) => ({ name: x.filename ?? null, typ: x.mimeType, groesse: bytes(x.content).length, inline: x.disposition === "inline", cid: x.contentId?.replace(/^<|>$/g, "") || null }))
             };
           }
-          return new Strukturiert("gefunden", { konto: k.name, gefunden: true, entwurf: { ...kopf(n), inhalt } });
+          const k0 = kopf(n);
+          return new Strukturiert(entwurfLesbar(k0, inhalt), { konto: k.name, gefunden: true, entwurf: { ...k0, inhalt } });
         });
       }
     },
@@ -111501,7 +111523,7 @@ function mailWerkzeuge(o) {
 
 // server.ts
 var PROTOKOLL = "2025-03-26";
-var VERSION = "1.7.0";
+var VERSION = "1.8.0";
 var WER = { session: "plugin-mail" };
 var lokaleWerkzeuge = (w) => w.map((x) => ({ ...x, name: x.name.replace(/^mail_/, "") }));
 async function verarbeite(defs, msg) {
@@ -111530,7 +111552,7 @@ async function verarbeite(defs, msg) {
           throw new WerkzeugFehler(`unbekanntes Argument: ${fremd.slice(0, 3).join(", ")}`);
         const r = await d.aufruf(a, WER);
         if (r instanceof Strukturiert)
-          return antwort({ content: [{ type: "text", text: JSON.stringify(r.text) }], structuredContent: r.struktur });
+          return antwort({ content: [{ type: "text", text: typeof r.text === "string" ? r.text : JSON.stringify(r.text) }], structuredContent: r.struktur });
         return antwort({ content: [{ type: "text", text: JSON.stringify(r) }] });
       } catch (e) {
         const text4 = e instanceof WerkzeugFehler ? e.message : `Interner Fehler: ${e instanceof Error ? e.message.slice(0, 200) : "unbekannt"}`;

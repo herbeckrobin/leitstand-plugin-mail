@@ -217,6 +217,31 @@ const kopf = (n: ImapNachricht) => ({
   flags: [...(n.flags ?? [])].sort(),
 });
 
+interface EntwurfInhalt {
+  text: string;
+  html: string | null;
+  anhaenge: { name: string | null; typ: string; groesse: number; inline: boolean; cid: string | null }[];
+}
+
+const HTML_VORSCHAU = 2000;
+
+/** Werkzeug-Text für entwurf_finde: das Gateway reicht structuredContent nur an kern-* durch, alle anderen Rollen sehen nur diesen Text (A-2957). */
+function entwurfLesbar(k: ReturnType<typeof kopf>, inhalt: EntwurfInhalt | null): string {
+  const adr = (l: { name: string | null; adresse: string }[]) => l.map((x) => (x.name ? `${x.name} <${x.adresse}>` : x.adresse)).join(', ');
+  const zeilen = ['gefunden', `uid: ${k.uid}`, `Betreff: ${k.betreff}`, `An: ${adr(k.an)}`];
+  if (k.cc.length) zeilen.push(`Cc: ${adr(k.cc)}`);
+  zeilen.push(`Datum: ${k.datum ?? ''}`);
+  if (!inhalt) return zeilen.join('\n');
+  zeilen.push('', '--- Text ---', inhalt.text);
+  if (inhalt.html !== null) {
+    const h = inhalt.html;
+    zeilen.push('', `--- HTML (html_laenge: ${h.length}${h.length > HTML_VORSCHAU ? `, gekürzt auf ${HTML_VORSCHAU} Zeichen` : ''}) ---`, h.slice(0, HTML_VORSCHAU));
+  }
+  zeilen.push('', `--- Anhänge (${inhalt.anhaenge.length}) ---`);
+  for (const a of inhalt.anhaenge) zeilen.push(`${a.name ?? '(ohne Namen)'}, ${a.typ}, ${a.groesse} Bytes, inline: ${a.inline ? 'ja' : 'nein'}, cid: ${a.cid ?? '-'}`);
+  return zeilen.join('\n');
+}
+
 /** Betreff ohne führende Re:/Aw:, so steht er im Gesendet-Ordner neben dem Original. */
 export const ohneRe = (b: string): string => b.replace(/^\s*((re|aw)\s*:\s*)+/i, '').trim();
 
@@ -743,7 +768,7 @@ export function mailWerkzeuge(o: MailOrt): Werkzeug[] {
             return m || null;
           });
           if (!n) return new Strukturiert('nicht gefunden', { konto: k.name, gefunden: false, entwurf: null });
-          let inhalt: { text: string; html: string | null; anhaenge: { name: string | null; typ: string; groesse: number; inline: boolean }[] } | null = null;
+          let inhalt: EntwurfInhalt | null = null;
           if (mitInhalt) {
             if (!n.source) throw new WerkzeugFehler('Entwurf ließ sich nicht laden');
             if (n.source.length > MAX_QUELLE) throw new WerkzeugFehler('Entwurf ist größer als 40 MB');
@@ -752,10 +777,11 @@ export function mailWerkzeuge(o: MailOrt): Werkzeug[] {
             inhalt = {
               text: text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) : text,
               html: p.html ?? null,
-              anhaenge: p.attachments.map((x) => ({ name: x.filename ?? null, typ: x.mimeType, groesse: bytes(x.content).length, inline: x.disposition === 'inline' })),
+              anhaenge: p.attachments.map((x) => ({ name: x.filename ?? null, typ: x.mimeType, groesse: bytes(x.content).length, inline: x.disposition === 'inline', cid: x.contentId?.replace(/^<|>$/g, '') || null })),
             };
           }
-          return new Strukturiert('gefunden', { konto: k.name, gefunden: true, entwurf: { ...kopf(n), inhalt } });
+          const k0 = kopf(n);
+          return new Strukturiert(entwurfLesbar(k0, inhalt), { konto: k.name, gefunden: true, entwurf: { ...k0, inhalt } });
         });
       },
     },

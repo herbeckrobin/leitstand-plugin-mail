@@ -50,7 +50,7 @@ const nachholForm = obj({ anzahl: 'intNull' });
 const entwurfForm = obj({
   konto: 'str',
   gefunden: 'bool',
-  entwurf: nullOr(obj({ ...kopfForm, inhalt: nullOr(obj({ text: 'str', html: 'strNull', anhaenge: arr(obj({ name: 'strNull', typ: 'str', groesse: 'int', inline: 'bool' })) })) })),
+  entwurf: nullOr(obj({ ...kopfForm, inhalt: nullOr(obj({ text: 'str', html: 'strNull', anhaenge: arr(obj({ name: 'strNull', typ: 'str', groesse: 'int', inline: 'bool', cid: 'strNull' })) })) })),
 });
 const gesendetForm = obj({ konto: 'str', ordner: 'strNull', mails: arr(obj(kopfForm)) });
 const pruefForm = obj({ konten: arr(obj({ konto: 'str', ok: 'bool', fehler: 'strNull', ordner: obj({ entwuerfe: 'strNull', gesendet: 'strNull', papierkorb: 'strNull' }) })) });
@@ -315,7 +315,72 @@ describe('entwurf_finde', () => {
     const inhalt = e.inhalt as { text: string; html: string; anhaenge: unknown[] };
     expect(inhalt.text).toContain('Hallo Text');
     expect(inhalt.html).toContain('<p>Hallo Text</p>');
-    expect(inhalt.anhaenge).toEqual([{ name: 'angebot.pdf', typ: 'application/pdf', groesse: 5, inline: false }]);
+    expect(inhalt.anhaenge).toEqual([{ name: 'angebot.pdf', typ: 'application/pdf', groesse: 5, inline: false, cid: null }]);
+  });
+
+  test('Werkzeug-Text mit Inhalt: Kopf, Text, gekürztes HTML mit Länge, Anhang mit cid', async () => {
+    const lang = `<p>${'x'.repeat(2500)}</p><img src="cid:logo1@example.test">`;
+    const quelle = [
+      'From: robin@example.test',
+      'To: Kunde <kunde@example.test>',
+      'Cc: zweite@example.test',
+      'Subject: Mit Bild',
+      'X-Universally-Unique-Identifier: UUID-2',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/related; boundary="r1"',
+      '',
+      '--r1',
+      'Content-Type: multipart/alternative; boundary="a1"',
+      '',
+      '--a1',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'Klartext hier',
+      '--a1',
+      'Content-Type: text/html; charset=utf-8',
+      '',
+      lang,
+      '--a1--',
+      '--r1',
+      'Content-Type: image/png; name="logo.png"',
+      'Content-Disposition: inline; filename="logo.png"',
+      'Content-ID: <logo1@example.test>',
+      'Content-Transfer-Encoding: base64',
+      '',
+      'SGFsbG8=',
+      '--r1--',
+      '',
+    ].join('\r\n');
+    const boxen = entwuerfe();
+    boxen.Drafts!.mails = [
+      mail(7, 'Mit Bild', {
+        envelope: { subject: 'Mit Bild', messageId: '<m2@example.test>', to: [{ name: 'Kunde', address: 'kunde@example.test' }], cc: [{ address: 'zweite@example.test' }], date: new Date('2026-11-21T10:00:00Z') },
+        flags: new Set(['\\Draft']),
+        source: Buffer.from(quelle),
+        kopf: { 'x-universally-unique-identifier': 'UUID-2' },
+      }),
+    ];
+    const rufe = werkzeug(new KernDoppel(boxen));
+    const r = await rufe('entwurf_finde', { konto: 'privat', uuid: 'UUID-2', mit_inhalt: true });
+    passt(entwurfForm, r.struktur);
+    expect(r.text).toContain('gefunden');
+    expect(r.text).toContain('uid: 7');
+    expect(r.text).toContain('Betreff: Mit Bild');
+    expect(r.text).toContain('An: Kunde <kunde@example.test>');
+    expect(r.text).toContain('Cc: zweite@example.test');
+    expect(r.text).toContain('Klartext hier');
+    expect(r.text).toContain(`html_laenge: ${lang.length}, gekürzt auf 2000 Zeichen`);
+    expect(r.text).not.toContain('x'.repeat(2001));
+    expect(r.text).toContain('logo.png, image/png, 5 Bytes, inline: ja, cid: logo1@example.test');
+    const inhalt = (r.struktur as { entwurf: { inhalt: { anhaenge: { cid: string | null }[] } } }).entwurf.inhalt;
+    expect(inhalt.anhaenge[0]!.cid).toBe('logo1@example.test');
+  });
+
+  test('Werkzeug-Text ohne mit_inhalt: nur gefunden und Kopfzeilen', async () => {
+    const rufe = werkzeug(new KernDoppel(entwuerfe()));
+    const r = await rufe('entwurf_finde', { konto: 'privat', uid: 5 });
+    expect(r.text.startsWith('gefunden\nuid: 5\nBetreff: Angebot')).toBe(true);
+    expect(r.text).not.toContain('--- Text ---');
   });
 
   test('Treffer über uid ohne mit_inhalt: inhalt ist null', async () => {
