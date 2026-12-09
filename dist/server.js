@@ -1991,7 +1991,7 @@ var require_indexes = __commonJS((exports, module) => {
 
 // node_modules/thread-stream/index.js
 var require_thread_stream = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-nachholen/node_modules/thread-stream";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mailfehler/node_modules/thread-stream";
   var { version } = require_package();
   var { EventEmitter } = __require("events");
   var { Worker } = __require("worker_threads");
@@ -2553,7 +2553,7 @@ var require_thread_stream = __commonJS((exports, module) => {
 
 // node_modules/pino/lib/transport.js
 var require_transport = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-nachholen/node_modules/pino/lib";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mailfehler/node_modules/pino/lib";
   var { createRequire } = __require("module");
   var { existsSync } = __require("fs");
   var getCallers = require_caller();
@@ -28326,9 +28326,9 @@ var require_charset = __commonJS((exports) => {
         this.pending.push(node_buffer_1.Buffer.from(chunk));
         return "";
       }
-      let text = iconv_lite_1.default.decode(node_buffer_1.Buffer.concat([...this.pending, chunk.subarray(0, cut)]), this.charset);
+      let text2 = iconv_lite_1.default.decode(node_buffer_1.Buffer.concat([...this.pending, chunk.subarray(0, cut)]), this.charset);
       this.pending = [node_buffer_1.Buffer.from(chunk.subarray(cut))];
-      return text;
+      return text2;
     }
     end() {
       let rest = node_buffer_1.Buffer.concat(this.pending);
@@ -28409,16 +28409,16 @@ var require_charset = __commonJS((exports) => {
       this.chunks = [];
       done();
     }
-    pushText(text, final) {
-      text = this.highSurrogate + (text || "");
+    pushText(text2, final) {
+      text2 = this.highSurrogate + (text2 || "");
       this.highSurrogate = "";
-      let last = text.charCodeAt(text.length - 1);
+      let last = text2.charCodeAt(text2.length - 1);
       if (!final && last >= 55296 && last <= 56319) {
-        this.highSurrogate = text.slice(-1);
-        text = text.slice(0, -1);
+        this.highSurrogate = text2.slice(-1);
+        text2 = text2.slice(0, -1);
       }
-      if (text) {
-        this.push(node_buffer_1.Buffer.from(text, "utf-8"));
+      if (text2) {
+        this.push(node_buffer_1.Buffer.from(text2, "utf-8"));
       }
     }
   }
@@ -30795,7 +30795,7 @@ var require_libmime = __commonJS((exports, module) => {
           return left + "__\x00JOIN\x00__";
         }
         return match;
-      }).replace(/(\?=)?__\x00JOIN\x00__(=\?([^?]+)\?[QqBb]\?)?/g, "").replace(/(=\?[^?]+\?[QqBb]\?[^?]*\?=)\s+(?==\?[^?]+\?[QqBb]\?[^?]*\?=)/g, "$1").replace(/=\?([\w_\-*]+)\?([QqBb])\?([^?]*)\?=/g, (_m, charset, encoding, text) => this.decodeWord(charset, encoding, text));
+      }).replace(/(\?=)?__\x00JOIN\x00__(=\?([^?]+)\?[QqBb]\?)?/g, "").replace(/(=\?[^?]+\?[QqBb]\?[^?]*\?=)\s+(?==\?[^?]+\?[QqBb]\?[^?]*\?=)/g, "$1").replace(/=\?([\w_\-*]+)\?([QqBb])\?([^?]*)\?=/g, (_m, charset, encoding, text2) => this.decodeWord(charset, encoding, text2));
     }
     getHex(c) {
       if (c !== undefined && (c >= 48 && c <= 57 || c >= 97 && c <= 102 || c >= 65 && c <= 70)) {
@@ -36958,6 +36958,37 @@ var require_tslib = __commonJS((exports, module) => {
 import { mkdirSync as mkdirSync4 } from "fs";
 import { join as join5 } from "path";
 
+// fehlertext.ts
+var MAX_GRUND = 300;
+var text = (v) => typeof v === "string" ? v.trim() : "";
+function maskiere(s) {
+  return s.replace(/[^\s<>"'()]+@[^\s<>"'()]+/g, "<adresse>").replace(/\b(pass(?:wort|word)?|token|secret|key)\s*[=:]\s*\S+/gi, "$1=<maskiert>").replace(/\s+/g, " ").trim();
+}
+function serverGrund(e, max = MAX_GRUND) {
+  const x = e ?? {};
+  const code = text(x.serverResponseCode).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+  const t = maskiere(text(x.responseText));
+  const teile = [code ? `[${code}]` : "", t].filter(Boolean).join(" ");
+  return teile.length > max ? `${teile.slice(0, max - 1)}\u2026` : teile;
+}
+function istDrosselung(e) {
+  const x = e ?? {};
+  if (text(x.code) === "ETHROTTLE" || text(x.serverResponseCode).toUpperCase() === "THROTTLED")
+    return true;
+  return /throttl|exceeded command or bandwidth limits|too many simultaneous connections|rate limit/i.test(`${text(x.responseText)} ${text(x.message)}`);
+}
+function fehlerText(e, konto, max = MAX_GRUND) {
+  if (!(e instanceof Error))
+    return "Interner Fehler: unbekannt";
+  const grund = serverGrund(e);
+  if (istDrosselung(e)) {
+    const wer = konto ? `das Konto ${maskiere(konto).slice(0, 40)}` : "das Konto";
+    return `Gmail drosselt ${wer}${grund ? `: ${grund}` : ""}. Sp\xE4ter erneut versuchen.`.slice(0, max);
+  }
+  const kopf = maskiere(e.message).slice(0, 120);
+  return `Interner Fehler: ${kopf}${grund ? ` ${grund}` : ""}`.slice(0, max);
+}
+
 // node_modules/imapflow/dist/esm/imap-flow.js
 import tls2 from "tls";
 import net2 from "net";
@@ -39218,9 +39249,9 @@ class LowByteCutDecoder {
       this.pending.push(Buffer3.from(chunk));
       return "";
     }
-    let text = import_iconv_lite.default.decode(Buffer3.concat([...this.pending, chunk.subarray(0, cut)]), this.charset);
+    let text2 = import_iconv_lite.default.decode(Buffer3.concat([...this.pending, chunk.subarray(0, cut)]), this.charset);
     this.pending = [Buffer3.from(chunk.subarray(cut))];
-    return text;
+    return text2;
   }
   end() {
     let rest = Buffer3.concat(this.pending);
@@ -39301,16 +39332,16 @@ class DecodeStream extends Transform4 {
     this.chunks = [];
     done();
   }
-  pushText(text, final) {
-    text = this.highSurrogate + (text || "");
+  pushText(text2, final) {
+    text2 = this.highSurrogate + (text2 || "");
     this.highSurrogate = "";
-    let last = text.charCodeAt(text.length - 1);
+    let last = text2.charCodeAt(text2.length - 1);
     if (!final && last >= 55296 && last <= 56319) {
-      this.highSurrogate = text.slice(-1);
-      text = text.slice(0, -1);
+      this.highSurrogate = text2.slice(-1);
+      text2 = text2.slice(0, -1);
     }
-    if (text) {
-      this.push(Buffer3.from(text, "utf-8"));
+    if (text2) {
+      this.push(Buffer3.from(text2, "utf-8"));
     }
   }
 }
@@ -41622,7 +41653,7 @@ class Libmime {
         return left + "__\x00JOIN\x00__";
       }
       return match;
-    }).replace(/(\?=)?__\x00JOIN\x00__(=\?([^?]+)\?[QqBb]\?)?/g, "").replace(/(=\?[^?]+\?[QqBb]\?[^?]*\?=)\s+(?==\?[^?]+\?[QqBb]\?[^?]*\?=)/g, "$1").replace(/=\?([\w_\-*]+)\?([QqBb])\?([^?]*)\?=/g, (_m, charset, encoding, text) => this.decodeWord(charset, encoding, text));
+    }).replace(/(\?=)?__\x00JOIN\x00__(=\?([^?]+)\?[QqBb]\?)?/g, "").replace(/(=\?[^?]+\?[QqBb]\?[^?]*\?=)\s+(?==\?[^?]+\?[QqBb]\?[^?]*\?=)/g, "$1").replace(/=\?([\w_\-*]+)\?([QqBb])\?([^?]*)\?=/g, (_m, charset, encoding, text2) => this.decodeWord(charset, encoding, text2));
   }
   getHex(c) {
     if (c !== undefined && (c >= 48 && c <= 57 || c >= 97 && c <= 102 || c >= 65 && c <= 70)) {
@@ -50233,8 +50264,8 @@ class WerkzeugFehler extends Error {
 class Strukturiert {
   text;
   struktur;
-  constructor(text, struktur) {
-    this.text = text;
+  constructor(text2, struktur) {
+    this.text = text2;
     this.struktur = struktur;
   }
 }
@@ -50337,14 +50368,14 @@ class ImapZeit {
     const z = this.ort.schlaf();
     const schlaf = z ? schlafImFenster(z, von, bis) : 0;
     const ohneSchlaf = bis - von - schlaf;
-    const text = `${werkzeug}: ${operation} nach ${sek} s Zeitlimit abgebrochen (Einstellung imap_zeitlimit_sek), Verbindung geschlossen, der n\xE4chste Aufruf verbindet neu`;
+    const text2 = `${werkzeug}: ${operation} nach ${sek} s Zeitlimit abgebrochen (Einstellung imap_zeitlimit_sek), Verbindung geschlossen, der n\xE4chste Aufruf verbindet neu`;
     if (schlaf > 0 && ohneSchlaf < limitMs) {
       this.ort.log(`IMAP ${this.konto}: ${werkzeug} ${operation} abgebrochen, ${Math.round(schlaf / 1000)} s davon schlief der Mac, keine St\xF6rung`);
-      return new ZeitlimitFehler(`${text}. Der Mac schlief ${Math.round(schlaf / 1000)} s in dieser Zeit.`);
+      return new ZeitlimitFehler(`${text2}. Der Mac schlief ${Math.round(schlaf / 1000)} s in dieser Zeit.`);
     }
     this.ort.log(`IMAP ${this.konto}: ${werkzeug} ${operation} abgebrochen nach ${sek} s`);
-    this.ort.melde({ stelle: "mail.imap", text: `Konto ${this.konto}: ${text}`.slice(0, 300) });
-    return new ZeitlimitFehler(text);
+    this.ort.melde({ stelle: "mail.imap", text: `Konto ${this.konto}: ${text2}`.slice(0, 300) });
+    return new ZeitlimitFehler(text2);
   }
   umhuelle(c, abbruch) {
     return new Proxy(c, {
@@ -50376,7 +50407,7 @@ class ImapZeit {
 }
 
 // konten.ts
-var text = (v) => typeof v === "string" && v.trim() ? v.trim() : null;
+var text2 = (v) => typeof v === "string" && v.trim() ? v.trim() : null;
 function leseKonten(env = process.env) {
   const roh = env.PLUGIN_KONTEN;
   if (!roh)
@@ -50392,9 +50423,9 @@ function leseKonten(env = process.env) {
   const konten = [];
   for (const [i, e] of j.entries()) {
     const o = typeof e === "object" && e !== null ? e : {};
-    const name2 = text(o.name);
-    const host = text(o.host);
-    const benutzer = text(o.benutzer);
+    const name2 = text2(o.name);
+    const host = text2(o.host);
+    const benutzer = text2(o.benutzer);
     if (!name2 || !host || !benutzer)
       return { ok: false, fehler: `Einstellung konten, Eintrag ${i + 1}: name, host und benutzer sind Pflicht` };
     const port = o.port === undefined ? 993 : o.port;
@@ -50406,7 +50437,7 @@ function leseKonten(env = process.env) {
       return { ok: false, fehler: `Konto ${name2}: nachholen muss true oder false sein` };
     if (konten.some((k) => k.name === name2))
       return { ok: false, fehler: `Konto ${name2} steht doppelt in konten` };
-    konten.push({ name: name2, host, port, benutzer, adresse: text(o.adresse) ?? benutzer, anzeigename: text(o.anzeigename), loeschen: o.loeschen === "papierkorb" ? "papierkorb" : "expunge", nachholen: o.nachholen !== false });
+    konten.push({ name: name2, host, port, benutzer, adresse: text2(o.adresse) ?? benutzer, anzeigename: text2(o.anzeigename), loeschen: o.loeschen === "papierkorb" ? "papierkorb" : "expunge", nachholen: o.nachholen !== false });
   }
   return { ok: true, wert: konten };
 }
@@ -50438,7 +50469,7 @@ function baueKonten(env = process.env, fabrik = imapFlow, zeitOrt = standardZeit
   const p = lesePasswoerter(env);
   const sig = leseSignatur(env);
   const klartext = sig?.text ?? "";
-  const absenderName = text(env.PLUGIN_ABSENDER_NAME);
+  const absenderName = text2(env.PLUGIN_ABSENDER_NAME);
   const liste = k.ok ? k.wert : [];
   return liste.map((c) => {
     const pass = p.ok ? p.wert[c.name] : undefined;
@@ -83131,35 +83162,35 @@ var copyStringIntoBuffer = function(str, buffer2, offset) {
 var escapeRegExp = function(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 };
-var cleanText = function(text2) {
-  return text2.replace(/\t|\u0085|\u2028|\u2029/g, "    ").replace(/[\b\v]/g, "");
+var cleanText = function(text3) {
+  return text3.replace(/\t|\u0085|\u2028|\u2029/g, "    ").replace(/[\b\v]/g, "");
 };
 var escapedNewlineChars = ["\\n", "\\f", "\\r", "\\u000B"];
-var isNewlineChar = function(text2) {
-  return /^[\n\f\r\u000B]$/.test(text2);
+var isNewlineChar = function(text3) {
+  return /^[\n\f\r\u000B]$/.test(text3);
 };
-var lineSplit = function(text2) {
-  return text2.split(/[\n\f\r\u000B]/);
+var lineSplit = function(text3) {
+  return text3.split(/[\n\f\r\u000B]/);
 };
-var mergeLines = function(text2) {
-  return text2.replace(/[\n\f\r\u000B]/g, " ");
+var mergeLines = function(text3) {
+  return text3.replace(/[\n\f\r\u000B]/g, " ");
 };
-var charAtIndex = function(text2, index) {
-  var cuFirst = text2.charCodeAt(index);
+var charAtIndex = function(text3, index) {
+  var cuFirst = text3.charCodeAt(index);
   var cuSecond;
   var nextIndex = index + 1;
   var length = 1;
-  if (cuFirst >= 55296 && cuFirst <= 56319 && text2.length > nextIndex) {
-    cuSecond = text2.charCodeAt(nextIndex);
+  if (cuFirst >= 55296 && cuFirst <= 56319 && text3.length > nextIndex) {
+    cuSecond = text3.charCodeAt(nextIndex);
     if (cuSecond >= 56320 && cuSecond <= 57343)
       length = 2;
   }
-  return [text2.slice(index, index + length), length];
+  return [text3.slice(index, index + length), length];
 };
-var charSplit = function(text2) {
+var charSplit = function(text3) {
   var chars2 = [];
-  for (var idx = 0, len3 = text2.length;idx < len3; ) {
-    var _a = charAtIndex(text2, idx), c = _a[0], cLen = _a[1];
+  for (var idx = 0, len3 = text3.length;idx < len3; ) {
+    var _a = charAtIndex(text3, idx), c = _a[0], cLen = _a[1];
     chars2.push(c);
     idx += cLen;
   }
@@ -83178,9 +83209,9 @@ var buildWordBreakRegex = function(wordBreaks) {
   var breakRules = escapedRules.join("|");
   return new RegExp("(" + newlineCharUnion + ")|((.*?)(" + breakRules + "))", "gm");
 };
-var breakTextIntoLines = function(text2, wordBreaks, maxWidth, computeWidthOfText) {
+var breakTextIntoLines = function(text3, wordBreaks, maxWidth, computeWidthOfText) {
   var regex2 = buildWordBreakRegex(wordBreaks);
-  var words = cleanText(text2).match(regex2);
+  var words = cleanText(text3).match(regex2);
   var currLine = "";
   var currWidth = 0;
   var lines = [];
@@ -86453,10 +86484,10 @@ var PDFHexString = function(_super) {
     return pdfDocEncodingDecode(bytes);
   };
   PDFHexString2.prototype.decodeDate = function() {
-    var text2 = this.decodeText();
-    var date = parseDate(text2);
+    var text3 = this.decodeText();
+    var date = parseDate(text3);
     if (!date)
-      throw new InvalidPDFDateStringError(text2);
+      throw new InvalidPDFDateStringError(text3);
     return date;
   };
   PDFHexString2.prototype.asString = function() {
@@ -86500,16 +86531,16 @@ var StandardFontEmbedder = function() {
     this.fontName = this.font.FontName;
     this.customName = customName;
   }
-  StandardFontEmbedder2.prototype.encodeText = function(text2) {
-    var glyphs = this.encodeTextAsGlyphs(text2);
+  StandardFontEmbedder2.prototype.encodeText = function(text3) {
+    var glyphs = this.encodeTextAsGlyphs(text3);
     var hexCodes = new Array(glyphs.length);
     for (var idx3 = 0, len4 = glyphs.length;idx3 < len4; idx3++) {
       hexCodes[idx3] = toHexString(glyphs[idx3].code);
     }
     return PDFHexString_default.of(hexCodes.join(""));
   };
-  StandardFontEmbedder2.prototype.widthOfTextAtSize = function(text2, size) {
-    var glyphs = this.encodeTextAsGlyphs(text2);
+  StandardFontEmbedder2.prototype.widthOfTextAtSize = function(text3, size) {
+    var glyphs = this.encodeTextAsGlyphs(text3);
     var totalWidth = 0;
     for (var idx3 = 0, len4 = glyphs.length;idx3 < len4; idx3++) {
       var left = glyphs[idx3].name;
@@ -86556,8 +86587,8 @@ var StandardFontEmbedder = function() {
   StandardFontEmbedder2.prototype.widthOfGlyph = function(glyphName) {
     return this.font.getWidthOfGlyph(glyphName) || 250;
   };
-  StandardFontEmbedder2.prototype.encodeTextAsGlyphs = function(text2) {
-    var codePoints = Array.from(text2);
+  StandardFontEmbedder2.prototype.encodeTextAsGlyphs = function(text3) {
+    var codePoints = Array.from(text3);
     var glyphs = new Array(codePoints.length);
     for (var idx3 = 0, len4 = codePoints.length;idx3 < len4; idx3++) {
       var codePoint = toCodePoint(codePoints[idx3]);
@@ -86736,10 +86767,10 @@ var PDFString = function(_super) {
     return pdfDocEncodingDecode(bytes);
   };
   PDFString2.prototype.decodeDate = function() {
-    var text2 = this.decodeText();
-    var date = parseDate(text2);
+    var text3 = this.decodeText();
+    var date = parseDate(text3);
     if (!date)
-      throw new InvalidPDFDateStringError(text2);
+      throw new InvalidPDFDateStringError(text3);
     return date;
   };
   PDFString2.prototype.asString = function() {
@@ -86813,16 +86844,16 @@ var CustomFontEmbedder = function() {
       });
     });
   };
-  CustomFontEmbedder2.prototype.encodeText = function(text2) {
-    var glyphs = this.font.layout(text2, this.fontFeatures).glyphs;
+  CustomFontEmbedder2.prototype.encodeText = function(text3) {
+    var glyphs = this.font.layout(text3, this.fontFeatures).glyphs;
     var hexCodes = new Array(glyphs.length);
     for (var idx3 = 0, len4 = glyphs.length;idx3 < len4; idx3++) {
       hexCodes[idx3] = toHexStringOfMinLength(glyphs[idx3].id, 4);
     }
     return PDFHexString_default.of(hexCodes.join(""));
   };
-  CustomFontEmbedder2.prototype.widthOfTextAtSize = function(text2, size) {
-    var glyphs = this.font.layout(text2, this.fontFeatures).glyphs;
+  CustomFontEmbedder2.prototype.widthOfTextAtSize = function(text3, size) {
+    var glyphs = this.font.layout(text3, this.fontFeatures).glyphs;
     var totalWidth = 0;
     for (var idx3 = 0, len4 = glyphs.length;idx3 < len4; idx3++) {
       totalWidth += glyphs[idx3].advanceWidth * this.scale;
@@ -87025,8 +87056,8 @@ var CustomFontSubsetEmbedder = function(_super) {
       });
     });
   };
-  CustomFontSubsetEmbedder2.prototype.encodeText = function(text2) {
-    var glyphs = this.font.layout(text2, this.fontFeatures).glyphs;
+  CustomFontSubsetEmbedder2.prototype.encodeText = function(text3) {
+    var glyphs = this.font.layout(text3, this.fontFeatures).glyphs;
     var hexCodes = new Array(glyphs.length);
     for (var idx3 = 0, len4 = glyphs.length;idx3 < len4; idx3++) {
       var glyph2 = glyphs[idx3];
@@ -87443,8 +87474,8 @@ UPNG.decode = function(buff) {
         out.tabs[type] = {};
       var nz = bin.nextZero(data2, offset);
       var keyw = bin.readASCII(data2, offset, nz - offset);
-      var text2 = bin.readASCII(data2, nz + 1, offset + len4 - nz - 1);
-      out.tabs[type][keyw] = text2;
+      var text3 = bin.readASCII(data2, nz + 1, offset + len4 - nz - 1);
+      out.tabs[type][keyw] = text3;
     } else if (type == "iTXt") {
       if (out.tabs[type] == null)
         out.tabs[type] = {};
@@ -87460,8 +87491,8 @@ UPNG.decode = function(buff) {
       nz = bin.nextZero(data2, off3);
       var tkeyw = bin.readUTF8(data2, off3, nz - off3);
       off3 = nz + 1;
-      var text2 = bin.readUTF8(data2, off3, len4 - (off3 - offset));
-      out.tabs[type][keyw] = text2;
+      var text3 = bin.readUTF8(data2, off3, len4 - (off3 - offset));
+      out.tabs[type][keyw] = text3;
     } else if (type == "PLTE") {
       out.tabs[type] = bin.readBytes(data2, offset, len4);
     } else if (type == "hIST") {
@@ -93102,8 +93133,8 @@ var endPath = function() {
 var nextLine = function() {
   return PDFOperator_default.of(PDFOperatorNames_default.NextLine);
 };
-var showText = function(text2) {
-  return PDFOperator_default.of(PDFOperatorNames_default.ShowText, [text2]);
+var showText = function(text3) {
+  return PDFOperator_default.of(PDFOperatorNames_default.ShowText, [text3]);
 };
 var beginText = function() {
   return PDFOperator_default.of(PDFOperatorNames_default.BeginText);
@@ -94242,9 +94273,9 @@ var splitOutLines = function(input, maxWidth, font, fontSize) {
     remainder: undefined
   };
 };
-var layoutMultilineText = function(text2, _a) {
+var layoutMultilineText = function(text3, _a) {
   var { alignment, fontSize, font, bounds } = _a;
-  var lines = lineSplit(cleanText(text2));
+  var lines = lineSplit(cleanText(text3));
   if (fontSize === undefined || fontSize === 0) {
     fontSize = computeFontSize(lines, font, bounds, true);
   }
@@ -94286,9 +94317,9 @@ var layoutMultilineText = function(text2, _a) {
     }
   };
 };
-var layoutCombedText = function(text2, _a) {
+var layoutCombedText = function(text3, _a) {
   var { fontSize, font, bounds, cellCount } = _a;
-  var line = mergeLines(cleanText(text2));
+  var line = mergeLines(cleanText(text3));
   if (line.length > cellCount) {
     throw new CombedTextLayoutError(line.length, cellCount);
   }
@@ -94334,9 +94365,9 @@ var layoutCombedText = function(text2, _a) {
     }
   };
 };
-var layoutSinglelineText = function(text2, _a) {
+var layoutSinglelineText = function(text3, _a) {
   var { alignment, fontSize, font, bounds } = _a;
-  var line = mergeLines(cleanText(text2));
+  var line = mergeLines(cleanText(text3));
   if (fontSize === undefined || fontSize === 0) {
     fontSize = computeFontSize([line], font, bounds);
   }
@@ -94548,7 +94579,7 @@ var defaultTextFieldAppearanceProvider = function(textField, widget, font) {
   var rectangle = widget.getRectangle();
   var ap = widget.getAppearanceCharacteristics();
   var bs = widget.getBorderStyle();
-  var text2 = (_a = textField.getText()) !== null && _a !== undefined ? _a : "";
+  var text3 = (_a = textField.getText()) !== null && _a !== undefined ? _a : "";
   var borderWidth = (_b = bs === null || bs === undefined ? undefined : bs.getWidth()) !== null && _b !== undefined ? _b : 0;
   var rotation = reduceRotation(ap === null || ap === undefined ? undefined : ap.getRotation());
   var _e = adjustDimsForRotation(rectangle, rotation), width = _e.width, height = _e.height;
@@ -94566,7 +94597,7 @@ var defaultTextFieldAppearanceProvider = function(textField, widget, font) {
     height: height - (borderWidth + padding) * 2
   };
   if (textField.isMultiline()) {
-    var layout = layoutMultilineText(text2, {
+    var layout = layoutMultilineText(text3, {
       alignment: textField.getAlignment(),
       fontSize: widgetFontSize !== null && widgetFontSize !== undefined ? widgetFontSize : fieldFontSize,
       font,
@@ -94575,7 +94606,7 @@ var defaultTextFieldAppearanceProvider = function(textField, widget, font) {
     textLines = layout.lines;
     fontSize = layout.fontSize;
   } else if (textField.isCombed()) {
-    var layout = layoutCombedText(text2, {
+    var layout = layoutCombedText(text3, {
       fontSize: widgetFontSize !== null && widgetFontSize !== undefined ? widgetFontSize : fieldFontSize,
       font,
       bounds,
@@ -94584,7 +94615,7 @@ var defaultTextFieldAppearanceProvider = function(textField, widget, font) {
     textLines = layout.cells;
     fontSize = layout.fontSize;
   } else {
-    var layout = layoutSinglelineText(text2, {
+    var layout = layoutSinglelineText(text3, {
       alignment: textField.getAlignment(),
       fontSize: widgetFontSize !== null && widgetFontSize !== undefined ? widgetFontSize : fieldFontSize,
       font,
@@ -94624,7 +94655,7 @@ var defaultDropdownAppearanceProvider = function(dropdown, widget, font) {
   var rectangle = widget.getRectangle();
   var ap = widget.getAppearanceCharacteristics();
   var bs = widget.getBorderStyle();
-  var text2 = (_a = dropdown.getSelected()[0]) !== null && _a !== undefined ? _a : "";
+  var text3 = (_a = dropdown.getSelected()[0]) !== null && _a !== undefined ? _a : "";
   var borderWidth = (_b = bs === null || bs === undefined ? undefined : bs.getWidth()) !== null && _b !== undefined ? _b : 0;
   var rotation = reduceRotation(ap === null || ap === undefined ? undefined : ap.getRotation());
   var _d = adjustDimsForRotation(rectangle, rotation), width = _d.width, height = _d.height;
@@ -94639,7 +94670,7 @@ var defaultDropdownAppearanceProvider = function(dropdown, widget, font) {
     width: width - (borderWidth + padding) * 2,
     height: height - (borderWidth + padding) * 2
   };
-  var _e = layoutSinglelineText(text2, {
+  var _e = layoutSinglelineText(text3, {
     alignment: TextAlignment.Left,
     fontSize: widgetFontSize !== null && widgetFontSize !== undefined ? widgetFontSize : fieldFontSize,
     font,
@@ -94687,11 +94718,11 @@ var defaultOptionListAppearanceProvider = function(optionList, widget, font) {
   var selected = optionList.getSelected();
   if (optionList.isSorted())
     options.sort();
-  var text2 = "";
+  var text3 = "";
   for (var idx4 = 0, len5 = options.length;idx4 < len5; idx4++) {
-    text2 += options[idx4];
+    text3 += options[idx4];
     if (idx4 < len5 - 1)
-      text2 += `
+      text3 += `
 `;
   }
   var padding = 1;
@@ -94701,7 +94732,7 @@ var defaultOptionListAppearanceProvider = function(optionList, widget, font) {
     width: width - (borderWidth + padding) * 2,
     height: height - (borderWidth + padding) * 2
   };
-  var _d = layoutMultilineText(text2, {
+  var _d = layoutMultilineText(text3, {
     alignment: TextAlignment.Left,
     fontSize: widgetFontSize !== null && widgetFontSize !== undefined ? widgetFontSize : fieldFontSize,
     font,
@@ -94798,15 +94829,15 @@ var PDFFont = function() {
     this.name = embedder.fontName;
     this.embedder = embedder;
   }
-  PDFFont2.prototype.encodeText = function(text2) {
-    assertIs(text2, "text", ["string"]);
+  PDFFont2.prototype.encodeText = function(text3) {
+    assertIs(text3, "text", ["string"]);
     this.modified = true;
-    return this.embedder.encodeText(text2);
+    return this.embedder.encodeText(text3);
   };
-  PDFFont2.prototype.widthOfTextAtSize = function(text2, size) {
-    assertIs(text2, "text", ["string"]);
+  PDFFont2.prototype.widthOfTextAtSize = function(text3, size) {
+    assertIs(text3, "text", ["string"]);
     assertIs(size, "size", ["number"]);
-    return this.embedder.widthOfTextAtSize(text2, size);
+    return this.embedder.widthOfTextAtSize(text3, size);
   };
   PDFFont2.prototype.heightAtSize = function(size, options) {
     var _a;
@@ -95790,16 +95821,16 @@ var PDFTextField = function(_super) {
     }
     return value === null || value === undefined ? undefined : value.decodeText();
   };
-  PDFTextField2.prototype.setText = function(text2) {
-    assertOrUndefined(text2, "text", ["string"]);
+  PDFTextField2.prototype.setText = function(text3) {
+    assertOrUndefined(text3, "text", ["string"]);
     var maxLength = this.getMaxLength();
-    if (maxLength !== undefined && text2 && text2.length > maxLength) {
-      throw new ExceededMaxLengthError(text2.length, maxLength, this.getName());
+    if (maxLength !== undefined && text3 && text3.length > maxLength) {
+      throw new ExceededMaxLengthError(text3.length, maxLength, this.getName());
     }
     this.markAsDirty();
     this.disableRichFormatting();
-    if (text2) {
-      this.acroField.setValue(PDFHexString_default.fromText(text2));
+    if (text3) {
+      this.acroField.setValue(PDFHexString_default.fromText(text3));
     } else {
       this.acroField.removeValue();
     }
@@ -95822,9 +95853,9 @@ var PDFTextField = function(_super) {
     if (maxLength === undefined) {
       this.acroField.removeMaxLength();
     } else {
-      var text2 = this.getText();
-      if (text2 && text2.length > maxLength) {
-        throw new InvalidMaxLengthError(text2.length, maxLength, this.getName());
+      var text3 = this.getText();
+      if (text3 && text3.length > maxLength) {
+        throw new InvalidMaxLengthError(text3.length, maxLength, this.getName());
       }
       this.acroField.setMaxLength(maxLength);
     }
@@ -96160,10 +96191,10 @@ var PDFForm = function() {
     assertIs(name6, "name", ["string"]);
     var nameParts = splitFieldName(name6);
     var parent = this.findOrCreateNonTerminals(nameParts.nonTerminal);
-    var text2 = PDFAcroText_default.create(this.doc.context);
-    text2.setPartialName(nameParts.terminal);
-    addFieldToParent(parent, [text2, text2.ref], nameParts.terminal);
-    return PDFTextField_default.of(text2, text2.ref, this.doc);
+    var text3 = PDFAcroText_default.create(this.doc.context);
+    text3.setPartialName(nameParts.terminal);
+    addFieldToParent(parent, [text3, text3.ref], nameParts.terminal);
+    return PDFTextField_default.of(text3, text3.ref, this.doc);
   };
   PDFForm2.prototype.flatten = function(options) {
     if (options === undefined) {
@@ -97497,12 +97528,12 @@ var PDFPage = function() {
     var contentStream = this.getContentStream();
     contentStream.push.apply(contentStream, operator);
   };
-  PDFPage2.prototype.drawText = function(text2, options) {
+  PDFPage2.prototype.drawText = function(text3, options) {
     var _a, _b, _c, _d, _e, _f, _g;
     if (options === undefined) {
       options = {};
     }
-    assertIs(text2, "text", ["string"]);
+    assertIs(text3, "text", ["string"]);
     assertOrUndefined(options.color, "options.color", [[Object, "Color"]]);
     assertRangeOrUndefined(options.opacity, "opacity.opacity", 0, 1);
     assertOrUndefined(options.font, "options.font", [[PDFFont_default, "PDFFont"]]);
@@ -97522,7 +97553,7 @@ var PDFPage = function() {
     var textWidth = function(t2) {
       return newFont.widthOfTextAtSize(t2, fontSize);
     };
-    var lines = options.maxWidth === undefined ? lineSplit(cleanText(text2)) : breakTextIntoLines(text2, wordBreaks, options.maxWidth, textWidth);
+    var lines = options.maxWidth === undefined ? lineSplit(cleanText(text3)) : breakTextIntoLines(text3, wordBreaks, options.maxWidth, textWidth);
     var encodedLines = new Array(lines.length);
     for (var idx4 = 0, len5 = lines.length;idx4 < len5; idx4++) {
       encodedLines[idx4] = newFont.encodeText(lines[idx4]);
@@ -97939,9 +97970,9 @@ var PDFButton = function(_super) {
     this.acroField.setFontSize(fontSize);
     this.markAsDirty();
   };
-  PDFButton2.prototype.addToPage = function(text2, page, options) {
+  PDFButton2.prototype.addToPage = function(text3, page, options) {
     var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l;
-    assertOrUndefined(text2, "text", ["string"]);
+    assertOrUndefined(text3, "text", ["string"]);
     assertOrUndefined(page, "page", [[PDFPage_default, "PDFPage"]]);
     assertFieldAppearanceOptions(options);
     var widget = this.createWidget({
@@ -97954,7 +97985,7 @@ var PDFButton = function(_super) {
       borderColor: options === null || options === undefined ? undefined : options.borderColor,
       borderWidth: (_j = options === null || options === undefined ? undefined : options.borderWidth) !== null && _j !== undefined ? _j : 0,
       rotate: (_k = options === null || options === undefined ? undefined : options.rotate) !== null && _k !== undefined ? _k : degrees(0),
-      caption: text2,
+      caption: text3,
       hidden: options === null || options === undefined ? undefined : options.hidden,
       page: page.ref
     });
@@ -98307,7 +98338,7 @@ var MODELL_WARTE_MS = 5 * 60 * 1000;
 var NACHHOL_TAKT_MS = 60 * 60 * 1000;
 var ENTWURF_PAUSE_MS = 60 * 1000;
 var kuerze = (s, n) => s.length > n ? s.slice(0, n) : s;
-var text3 = (v2) => typeof v2 === "string" ? v2 : null;
+var text4 = (v2) => typeof v2 === "string" ? v2 : null;
 var objekt = (v2) => typeof v2 === "object" && v2 !== null && !Array.isArray(v2) ? v2 : null;
 function leseEingabe(a) {
   const jetzt = typeof a.jetzt === "string" ? Date.parse(a.jetzt) : NaN;
@@ -98323,9 +98354,9 @@ function leseEingabe(a) {
     const art = e?.art === "neu" ? "neu" : "antwort";
     karten.push({
       id: o.id,
-      typ: text3(o.typ) ?? "",
-      titel: text3(o.titel) ?? "",
-      entwurf: e && typeof e.konto === "string" ? { konto: e.konto, uuid: text3(e.uuid) || null, uid: typeof e.uid === "number" ? e.uid : null, art } : null
+      typ: text4(o.typ) ?? "",
+      titel: text4(o.titel) ?? "",
+      entwurf: e && typeof e.konto === "string" ? { konto: e.konto, uuid: text4(e.uuid) || null, uid: typeof e.uid === "number" ? e.uid : null, art } : null
     });
   }
   const aufgaben = [];
@@ -98334,12 +98365,12 @@ function leseEingabe(a) {
     if (!o)
       continue;
     aufgaben.push({
-      aId: text3(o.a_id) ?? "",
-      titel: text3(o.titel) ?? "",
-      ball: text3(o.ball),
-      kunde: text3(o.kunde),
-      projekt: text3(o.projekt),
-      faellig: text3(o.faellig),
+      aId: text4(o.a_id) ?? "",
+      titel: text4(o.titel) ?? "",
+      ball: text4(o.ball),
+      kunde: text4(o.kunde),
+      projekt: text4(o.projekt),
+      faellig: text4(o.faellig),
       offen: o.offen !== false
     });
   }
@@ -98351,7 +98382,7 @@ function leseEingabe(a) {
     if (typeof o.ergebnis === "string")
       modell.push({ id: o.id, ergebnis: o.ergebnis });
     else
-      modell.push({ id: o.id, fehler: text3(o.fehler) ?? "fehler" });
+      modell.push({ id: o.id, fehler: text4(o.fehler) ?? "fehler" });
   }
   return { jetzt, klappeZu: objekt(a.klappe)?.zu === true, karten, aufgaben, modell };
 }
@@ -98362,7 +98393,7 @@ function leseMail(konto, n) {
   if (!o || typeof o.uid !== "number")
     return null;
   const von = objekt(Array.isArray(o.von) ? o.von[0] : null);
-  const mail = { konto, uid: o.uid, von: (text3(von?.name) ?? "").trim(), adresse: (text3(von?.adresse) ?? "").trim(), betreff: (text3(o.betreff) ?? "").trim() };
+  const mail = { konto, uid: o.uid, von: (text4(von?.name) ?? "").trim(), adresse: (text4(von?.adresse) ?? "").trim(), betreff: (text4(o.betreff) ?? "").trim() };
   return mail.adresse || mail.betreff ? mail : null;
 }
 var norm = (s) => s.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/\s+/g, " ");
@@ -98535,15 +98566,15 @@ function istAbgeschickt(art, entwurf, gesendet) {
     return false;
   return entwurf.empfaenger.every((a) => gesendet.empfaenger.includes(a));
 }
-var adressen = (v2) => [...new Set((Array.isArray(v2) ? v2 : []).map((p) => (text3(objekt(p)?.adresse) ?? "").trim().toLowerCase()).filter(Boolean))];
+var adressen = (v2) => [...new Set((Array.isArray(v2) ? v2 : []).map((p) => (text4(objekt(p)?.adresse) ?? "").trim().toLowerCase()).filter(Boolean))];
 var datumMs = (v2) => {
   const t2 = typeof v2 === "string" ? Date.parse(v2) : NaN;
   return Number.isNaN(t2) ? null : t2;
 };
 var kopfAus = (k) => ({
-  messageId: text3(k.message_id),
-  inReplyTo: text3(k.in_reply_to),
-  betreff: text3(k.betreff) ?? "",
+  messageId: text4(k.message_id),
+  inReplyTo: text4(k.in_reply_to),
+  betreff: text4(k.betreff) ?? "",
   empfaenger: [...new Set([...adressen(k.an), ...adressen(k.cc)])],
   datum: datumMs(k.datum)
 });
@@ -98628,9 +98659,9 @@ class MailTakt {
       this.ort.log("Zustelltest: Stand nicht gespeichert");
     }
     try {
-      const text4 = zustelltestText(await this.ort.zustelltest(jetzt), jetzt);
-      this.ort.log(`Zustelltest ${new Date(jetzt).toISOString()} ${text4 ? "St\xF6rung" : "ok"}`);
-      return text4;
+      const text5 = zustelltestText(await this.ort.zustelltest(jetzt), jetzt);
+      this.ort.log(`Zustelltest ${new Date(jetzt).toISOString()} ${text5 ? "St\xF6rung" : "ok"}`);
+      return text5;
     } catch (err) {
       this.ort.log(`Zustelltest: ${err instanceof Error ? err.name : "Fehler"}`);
       return null;
@@ -98914,8 +98945,8 @@ class Waechter {
       renameSync4(`${this.ort.standDatei}.neu`, this.ort.standDatei);
     } catch {}
   }
-  z(art, text4) {
-    this.ort.zustand?.({ art, text: text4 });
+  z(art, text5) {
+    this.ort.zustand?.({ art, text: text5 });
   }
   start() {
     if (this.aktiv)
@@ -99071,7 +99102,7 @@ var WEG = /<(script|style|head|title|svg|object|iframe|noscript)\b[\s\S]*?<\/\1\
 function htmlZuBloecken(html) {
   const quelle = html.replace(/<!--[\s\S]*?-->/g, "").replace(WEG, "");
   const ausgabe = [];
-  let text4 = "";
+  let text5 = "";
   let liste = null;
   let itemOffen = false;
   const tabellen = [];
@@ -99081,15 +99112,15 @@ function htmlZuBloecken(html) {
     if (tab && tab.zelle !== null)
       tab.zelle += t2;
     else
-      text4 += t2;
+      text5 += t2;
   };
   const absatzEnde = () => {
     if (aktuell() && aktuell().zelle !== null) {
       aktuell().zelle += " ";
       return;
     }
-    const t2 = bereinige(text4);
-    text4 = "";
+    const t2 = bereinige(text5);
+    text5 = "";
     if (!t2)
       return;
     if (liste && itemOffen)
@@ -99145,8 +99176,8 @@ function htmlZuBloecken(html) {
       if (!zu)
         absatzEnde();
       else {
-        const t2 = bereinige(text4);
-        text4 = "";
+        const t2 = bereinige(text5);
+        text5 = "";
         if (aktuell() && aktuell().zelle !== null)
           continue;
         if (t2)
@@ -99197,8 +99228,8 @@ function htmlZuBloecken(html) {
   absatzEnde();
   return ausgabe;
 }
-function textZuBloecken(text4) {
-  return text4.replace(/\r\n?/g, `
+function textZuBloecken(text5) {
+  return text5.replace(/\r\n?/g, `
 `).split(/\n{2,}/).map((a) => a.split(`
 `).map((z) => z.replace(/[ \t]+/g, " ").trim()).join(`
 `).trim()).filter(Boolean).map((t2) => ({ art: "absatz", text: t2 }));
@@ -100320,12 +100351,12 @@ class MimeNode {
         if (this.postalMime.counters.headerSize > maxHeadersSize) {
           throw createError("EMAXHEADERSIZE", `Maximum header size of ${maxHeadersSize} bytes exceeded`);
         }
-        const text4 = decodeUtf8OrWindows1252(line, headerDecoder);
-        if (!isWsp(line[0]) && !FIELD_START.test(text4)) {
+        const text5 = decodeUtf8OrWindows1252(line, headerDecoder);
+        if (!isWsp(line[0]) && !FIELD_START.test(text5)) {
           this.endHeaders();
           return true;
         }
-        this.headerLines.push(text4);
+        this.headerLines.push(text5);
         break;
       }
       case "body":
@@ -103013,12 +103044,12 @@ function isSpaceCode(code2) {
 function isWordCode(code2) {
   return code2 >= 48 && code2 <= 57 || code2 >= 65 && code2 <= 90 || code2 >= 97 && code2 <= 122 || code2 === 95;
 }
-function isBoundary(text4, at) {
-  return isWordCode(text4.charCodeAt(at - 1)) !== isWordCode(text4.charCodeAt(at));
+function isBoundary(text5, at) {
+  return isWordCode(text5.charCodeAt(at - 1)) !== isWordCode(text5.charCodeAt(at));
 }
-function indexOfAt(text4, from, to) {
+function indexOfAt(text5, from, to) {
   for (let i4 = from;i4 < to; i4++) {
-    if (text4.charCodeAt(i4) === 64) {
+    if (text5.charCodeAt(i4) === 64) {
       return i4;
     }
   }
@@ -103056,11 +103087,11 @@ function collapseAtSpacing(value) {
   }
   return joinAtSpacing(value, at);
 }
-function looseAddressStart(text4) {
-  const len5 = text4.length;
+function looseAddressStart(text5) {
+  const len5 = text5.length;
   let pos = 0;
   while (pos < len5) {
-    while (pos < len5 && isSpaceCode(text4.charCodeAt(pos))) {
+    while (pos < len5 && isSpaceCode(text5.charCodeAt(pos))) {
       pos++;
     }
     if (pos >= len5) {
@@ -103068,14 +103099,14 @@ function looseAddressStart(text4) {
     }
     const runStart = pos;
     let runEnd = pos;
-    while (runEnd < len5 && !isSpaceCode(text4.charCodeAt(runEnd))) {
+    while (runEnd < len5 && !isSpaceCode(text5.charCodeAt(runEnd))) {
       runEnd++;
     }
-    let at = indexOfAt(text4, runStart, runEnd);
+    let at = indexOfAt(text5, runStart, runEnd);
     if (at >= 0) {
       let lastBoundary = -1;
       for (let k = runEnd;k > runStart; k--) {
-        if (isBoundary(text4, k)) {
+        if (isBoundary(text5, k)) {
           lastBoundary = k;
           break;
         }
@@ -103084,12 +103115,12 @@ function looseAddressStart(text4) {
       while (lastBoundary >= 0 && at >= 0) {
         if (at > atomStart && runEnd > at + 1 && lastBoundary > at + 1) {
           for (let start = atomStart;start < at; start++) {
-            if (isBoundary(text4, start)) {
+            if (isBoundary(text5, start)) {
               if (start > runStart) {
                 return start;
               }
               let padded = runStart;
-              while (padded > 0 && isSpaceCode(text4.charCodeAt(padded - 1))) {
+              while (padded > 0 && isSpaceCode(text5.charCodeAt(padded - 1))) {
                 padded--;
               }
               return padded;
@@ -103097,29 +103128,29 @@ function looseAddressStart(text4) {
           }
         }
         atomStart = at + 1;
-        at = indexOfAt(text4, atomStart, runEnd);
+        at = indexOfAt(text5, atomStart, runEnd);
       }
     }
     pos = runEnd;
   }
   return -1;
 }
-function recoverAddrSpec(address, text4) {
+function recoverAddrSpec(address, text5) {
   address = collapseAtSpacing(address);
   if (!HAS_WHITESPACE.test(address)) {
-    return { address, text: text4 };
+    return { address, text: text5 };
   }
   let rest;
   const quoted = address.match(QUOTED_LOCAL_ADDR);
   if (quoted) {
     if (!quoted[2]) {
-      return { address, text: text4 };
+      return { address, text: text5 };
     }
     address = quoted[1];
     rest = [quoted[2]];
   } else {
     if (address.indexOf('"') >= 0) {
-      return { address, text: text4 };
+      return { address, text: text5 };
     }
     const parts = address.split(/\s+/);
     let addrIndex = parts.findIndex(isAddrSpec);
@@ -103127,14 +103158,14 @@ function recoverAddrSpec(address, text4) {
       addrIndex = parts.findIndex((part) => LOOSE_ADDR_SPEC.test(part));
     }
     if (addrIndex < 0) {
-      return { address, text: text4 };
+      return { address, text: text5 };
     }
     address = parts.splice(addrIndex, 1)[0];
     rest = parts;
   }
   return {
     address,
-    text: [text4, ...rest].filter((part) => part).join(" ")
+    text: [text5, ...rest].filter((part) => part).join(" ")
   };
 }
 function stripAddressComments(address) {
@@ -103212,7 +103243,7 @@ function stripAddressComments(address) {
   if (depth) {
     comments.push(comment.trim());
   }
-  return { address: result.trim(), comments: comments.filter((text4) => text4) };
+  return { address: result.trim(), comments: comments.filter((text5) => text5) };
 }
 function collectAddressParts(tokens, from, to) {
   let state = "text";
@@ -103344,23 +103375,23 @@ function _handleAddress(tokens, from, to) {
     data2.text = data2.text.concat(data2.address.splice(1));
   }
   const addressFromQuotedText = !data2.address.length && data2.textWasQuoted.some((wasQuoted) => wasQuoted);
-  let text4 = data2.text.join(" ");
+  let text5 = data2.text.join(" ");
   let addressValue = data2.address.join(" ");
-  if (!addressValue && isEncodedWordsOnly(text4.trim())) {
-    return { address: "", name: decodeWords(text4) };
+  if (!addressValue && isEncodedWordsOnly(text5.trim())) {
+    return { address: "", name: decodeWords(text5) };
   }
-  if (addressFromQuotedText && text4.indexOf("@") >= 0) {
-    addressValue = quoteLocalPart(joinAtSpacing(text4, domainAt(text4)));
-    text4 = "";
+  if (addressFromQuotedText && text5.indexOf("@") >= 0) {
+    addressValue = quoteLocalPart(joinAtSpacing(text5, domainAt(text5)));
+    text5 = "";
   }
-  ({ address: addressValue, text: text4 } = recoverAddrSpec(addressValue, text4));
-  if (!text4 && addressComments.length) {
-    text4 = addressComments.join(" ");
+  ({ address: addressValue, text: text5 } = recoverAddrSpec(addressValue, text5));
+  if (!text5 && addressComments.length) {
+    text5 = addressComments.join(" ");
     textFromComment = true;
   }
-  const rawName = text4 || addressValue || "";
+  const rawName = text5 || addressValue || "";
   const address = {
-    address: addressValue || (textFromComment ? "" : text4) || "",
+    address: addressValue || (textFromComment ? "" : text5) || "",
     name: decodeWords(rawName)
   };
   if (address.address === rawName || address.address === address.name) {
@@ -108185,12 +108216,12 @@ function _isSpaceCode(code2) {
 function _isWordCode(code2) {
   return code2 >= 48 && code2 <= 57 || code2 >= 65 && code2 <= 90 || code2 >= 97 && code2 <= 122 || code2 === 95;
 }
-function _isBoundary(text4, at) {
-  return _isWordCode(text4.charCodeAt(at - 1)) !== _isWordCode(text4.charCodeAt(at));
+function _isBoundary(text5, at) {
+  return _isWordCode(text5.charCodeAt(at - 1)) !== _isWordCode(text5.charCodeAt(at));
 }
-function _indexOfAt(text4, from, to) {
+function _indexOfAt(text5, from, to) {
   for (let i4 = from;i4 < to; i4++) {
-    if (text4.charCodeAt(i4) === 64) {
+    if (text5.charCodeAt(i4) === 64) {
       return i4;
     }
   }
@@ -108228,11 +108259,11 @@ function _collapseAtSpacing(value) {
   }
   return _joinAtSpacing(value, at);
 }
-function _looseAddressStart(text4) {
-  const len5 = text4.length;
+function _looseAddressStart(text5) {
+  const len5 = text5.length;
   let pos = 0;
   while (pos < len5) {
-    while (pos < len5 && _isSpaceCode(text4.charCodeAt(pos))) {
+    while (pos < len5 && _isSpaceCode(text5.charCodeAt(pos))) {
       pos++;
     }
     if (pos >= len5) {
@@ -108240,14 +108271,14 @@ function _looseAddressStart(text4) {
     }
     const runStart = pos;
     let runEnd = pos;
-    while (runEnd < len5 && !_isSpaceCode(text4.charCodeAt(runEnd))) {
+    while (runEnd < len5 && !_isSpaceCode(text5.charCodeAt(runEnd))) {
       runEnd++;
     }
-    let at = _indexOfAt(text4, runStart, runEnd);
+    let at = _indexOfAt(text5, runStart, runEnd);
     if (at >= 0) {
       let lastBoundary = -1;
       for (let k = runEnd;k > runStart; k--) {
-        if (_isBoundary(text4, k)) {
+        if (_isBoundary(text5, k)) {
           lastBoundary = k;
           break;
         }
@@ -108256,12 +108287,12 @@ function _looseAddressStart(text4) {
       while (lastBoundary >= 0 && at >= 0) {
         if (at > atomStart && runEnd > at + 1 && lastBoundary > at + 1) {
           for (let start = atomStart;start < at; start++) {
-            if (_isBoundary(text4, start)) {
+            if (_isBoundary(text5, start)) {
               if (start > runStart) {
                 return start;
               }
               let padded = runStart;
-              while (padded > 0 && _isSpaceCode(text4.charCodeAt(padded - 1))) {
+              while (padded > 0 && _isSpaceCode(text5.charCodeAt(padded - 1))) {
                 padded--;
               }
               return padded;
@@ -108269,7 +108300,7 @@ function _looseAddressStart(text4) {
           }
         }
         atomStart = at + 1;
-        at = _indexOfAt(text4, atomStart, runEnd);
+        at = _indexOfAt(text5, atomStart, runEnd);
       }
     }
     pos = runEnd;
@@ -108383,7 +108414,7 @@ function _stripAddressComments(address) {
   if (depth) {
     comments.push(comment.trim());
   }
-  return { address: result.trim(), comments: comments.filter((text4) => text4) };
+  return { address: result.trim(), comments: comments.filter((text5) => text5) };
 }
 function _collectAddressParts(tokens, from, to) {
   let state = "text";
@@ -110079,16 +110110,16 @@ class MailComposer {
   }
   getAlternatives() {
     const alternatives = [];
-    let text4, html, watchHtml, amp, eventObject;
+    let text5, html, watchHtml, amp, eventObject;
     if (this.mail.text) {
       if (isContentObject(this.mail.text)) {
-        text4 = this.mail.text;
+        text5 = this.mail.text;
       } else {
-        text4 = {
+        text5 = {
           content: this.mail.text
         };
       }
-      text4.contentType = "text/plain; charset=utf-8";
+      text5.contentType = "text/plain; charset=utf-8";
     }
     if (this.mail.watchHtml) {
       if (isContentObject(this.mail.watchHtml)) {
@@ -110128,7 +110159,7 @@ class MailComposer {
       }
       html.contentType = "text/html; charset=utf-8";
     }
-    [].concat(text4 || []).concat(watchHtml || []).concat(amp || []).concat(html || []).concat(eventObject || []).concat(this.mail.alternatives || []).forEach((alternative) => {
+    [].concat(text5 || []).concat(watchHtml || []).concat(amp || []).concat(html || []).concat(eventObject || []).concat(this.mail.alternatives || []).forEach((alternative) => {
       if (/^data:/i.test(alternative.path || alternative.href)) {
         alternative = this._processDataUrl(alternative);
       }
@@ -110478,10 +110509,10 @@ function zitatAnwenden(alt, wahl) {
   const zh = alt.html ? zitatStartHtml(alt.html) : -1;
   const htmlEnde = alt.html ? alt.html.lastIndexOf("</body>") >= 0 ? alt.html.lastIndexOf("</body>") : alt.html.length : 0;
   if (wahl.art === "ohne") {
-    const text5 = zt >= 0 ? `${t2.slice(0, zt).trimEnd()}
+    const text6 = zt >= 0 ? `${t2.slice(0, zt).trimEnd()}
 ` : alt.text;
     const h2 = alt.html && zh >= 0 ? alt.html.slice(0, zh) + alt.html.slice(htmlEnde) : alt.html;
-    return { alt: { text: text5, html: h2 }, treffer: [] };
+    return { alt: { text: text6, html: h2 }, treffer: [] };
   }
   const nT = zt >= 0 ? filtereZeilen(t2.slice(zt).trimEnd().split(`
 `), wahl.teile) : null;
@@ -110489,11 +110520,11 @@ function zitatAnwenden(alt, wahl) {
 `), wahl.teile) : null;
   const treffer = wahl.teile.map((_2, i4) => Math.max(nT?.treffer[i4] ?? 0, nH?.treffer[i4] ?? 0));
   pruefeTreffer(treffer);
-  const text4 = nT ? `${t2.slice(0, zt)}${nT.zeilen.join(`
+  const text5 = nT ? `${t2.slice(0, zt)}${nT.zeilen.join(`
 `)}
 ` : alt.text;
   const h = alt.html && nH ? alt.html.slice(0, zh) + zitatBlockHtml(nH.zeilen) + alt.html.slice(htmlEnde) : alt.html;
-  return { alt: { text: text4, html: h }, treffer };
+  return { alt: { text: text5, html: h }, treffer };
 }
 function baueAntwort(e) {
   const o = e.original;
@@ -110502,7 +110533,7 @@ function baueAntwort(e) {
   const von = o.von ?? { address: "" };
   const k = kopfzeile(o.datum ?? new Date, von.name ?? "", von.address);
   const sig = signaturTeil(e.absender, e.signatur);
-  const text4 = e.ohneZitat ? `${e.text.trimEnd()}
+  const text5 = e.ohneZitat ? `${e.text.trimEnd()}
 ${sig ? `
 ${sig.text}
 ` : ""}` : `${e.text.trimEnd()}
@@ -110522,7 +110553,7 @@ ${zitat(o.text)}
     subject: betreffRe(o.betreff),
     inReplyTo: o.messageId ?? undefined,
     references: refs.length ? refs : undefined,
-    text: text4,
+    text: text5,
     html: h,
     attachments: anhaenge([...e.anhaenge, ...sig?.bilder ?? []]),
     headers: entwurfKoepfe(e.session)
@@ -110598,8 +110629,8 @@ function tauscheSignatur(alt, sig) {
   if (signaturGleich(gefunden, sig.html))
     return unveraendert;
   const html2 = alt.html.slice(0, start) + sig.html + alt.html.slice(ende);
-  const text4 = tauscheTextBlock(alt.text, htmlZuText(gefunden), sig.text) ?? alt.text;
-  return { text: text4, html: html2, behalten: false, signaturNeu: true, zitatBehalten: true, bilder: sig.bilder };
+  const text5 = tauscheTextBlock(alt.text, htmlZuText(gefunden), sig.text) ?? alt.text;
+  return { text: text5, html: html2, behalten: false, signaturNeu: true, zitatBehalten: true, bilder: sig.bilder };
 }
 function ersetzeText(alt, neu, sig = null) {
   if (neu === null)
@@ -110652,14 +110683,14 @@ function ersetzeText(alt, neu, sig = null) {
     bilder = sig.bilder;
     signaturNeu = true;
   }
-  const text4 = `${body}
+  const text5 = `${body}
 ${sigText ? `
 ${sigText}
 ` : ""}${zitatText ? `
 ${zitatText}
 ` : ""}`;
   const h = html(`${absaetze(body)}${sigHtml || zitatHtml ? "<div><br></div>" : ""}${sigHtml ?? ""}${zitatHtml}`);
-  return { text: text4, html: h, behalten, signaturNeu, zitatBehalten: zitatHtml !== "", bilder };
+  return { text: text5, html: h, behalten, signaturNeu, zitatBehalten: zitatHtml !== "", bilder };
 }
 function baueRoh(e) {
   return baue({
@@ -110889,10 +110920,13 @@ var MAX_GESENDET = 20;
 var UUID_KOPF = "X-Universally-Unique-Identifier";
 function pruefFehler(e) {
   const x = e;
+  const grund = serverGrund(e, 200);
   if (x?.authenticationFailed)
-    return "Anmeldung abgelehnt";
+    return `Anmeldung abgelehnt${grund ? ` ${grund}` : ""}`;
   const code2 = typeof x?.code === "string" && /^[A-Za-z0-9_]{1,40}$/.test(x.code) ? x.code : typeof x?.name === "string" && /^[A-Za-z0-9_]{1,40}$/.test(x.name) ? x.name : "unbekannt";
-  return `Verbindung fehlgeschlagen (${code2})`;
+  if (istDrosselung(e))
+    return `Konto gedrosselt (${code2})${grund ? ` ${grund}` : ""}`.slice(0, 300);
+  return `Verbindung fehlgeschlagen (${code2})${grund ? ` ${grund}` : ""}`.slice(0, 300);
 }
 function mailWerkzeuge(o) {
   const wurzeln = o.wurzeln ?? wurzelnAusUmgebung();
@@ -111074,7 +111108,7 @@ function mailWerkzeuge(o) {
           const pfad = await ordnerPruefen(k, c, str(a, "ordner") ?? "INBOX");
           const { n, p } = await imOrdner(c, pfad, () => hole(c, uid));
           const o2 = original(p);
-          const text4 = o2.text.length > MAX_TEXT ? `${o2.text.slice(0, MAX_TEXT)}
+          const text5 = o2.text.length > MAX_TEXT ? `${o2.text.slice(0, MAX_TEXT)}
 [\u2026 gek\xFCrzt, ${o2.text.length} Zeichen]` : o2.text;
           return {
             konto: k.name,
@@ -111088,7 +111122,7 @@ function mailWerkzeuge(o) {
             betreff: o2.betreff,
             message_id: o2.messageId,
             entwurf: n.flags?.has("\\Draft") ?? false,
-            text: text4,
+            text: text5,
             anhaenge: p.attachments.map((x, i4) => ({ index: i4, name: x.filename ?? null, typ: x.mimeType, groesse: bytes(x.content).length, inline: x.disposition === "inline" }))
           };
         });
@@ -111182,7 +111216,7 @@ function mailWerkzeuge(o) {
       aufruf: async (a, wer) => {
         const k = konto(a);
         const uid = zahl2(a, "uid", null);
-        const text4 = str(a, "text", true);
+        const text5 = str(a, "text", true);
         const wahl = zitatWahl(a);
         const dateien = dateienLesen(liste(a, "anhaenge"));
         return k.verbindung.mit(async (c) => {
@@ -111191,7 +111225,7 @@ function mailWerkzeuge(o) {
           const o2 = original(p);
           const imGesendet = await istGesendetOrdner(k, c, pfad);
           const gekuerzt = wahl.art === "kuerzen" ? kuerzeOriginal(o2, wahl.teile) : null;
-          const roh = await baueAntwort({ original: gekuerzt?.original ?? o2, absender: k.absender, text: text4, allen: bool(a, "allen", false), signatur: bool(a, "signatur", true), anhaenge: dateien, session: wer.session, imGesendet, ohneZitat: wahl.art === "ohne" });
+          const roh = await baueAntwort({ original: gekuerzt?.original ?? o2, absender: k.absender, text: text5, allen: bool(a, "allen", false), signatur: bool(a, "signatur", true), anhaenge: dateien, session: wer.session, imGesendet, ohneZitat: wahl.art === "ohne" });
           const r = await ablegen(k, c, roh);
           return { entwurf: r, betreff: o2.betreff, im_verlauf: !!o2.messageId, zitat: wahl.art, ...gekuerzt ? { zitat_treffer: gekuerzt.treffer } : {}, anhaenge: dateien.map((d) => d.name), karten_hinweis: kartenHinweis(k.name, r, "antwort") };
         });
@@ -111431,9 +111465,9 @@ function mailWerkzeuge(o) {
             if (n.source.length > MAX_QUELLE)
               throw new WerkzeugFehler("Entwurf ist gr\xF6\xDFer als 40 MB");
             const p = await PostalMime.parse(n.source);
-            const text4 = original(p).text;
+            const text5 = original(p).text;
             inhalt = {
-              text: text4.length > MAX_TEXT ? text4.slice(0, MAX_TEXT) : text4,
+              text: text5.length > MAX_TEXT ? text5.slice(0, MAX_TEXT) : text5,
               html: p.html ?? null,
               anhaenge: p.attachments.map((x) => ({ name: x.filename ?? null, typ: x.mimeType, groesse: bytes(x.content).length, inline: x.disposition === "inline", cid: x.contentId?.replace(/^<|>$/g, "") || null }))
             };
@@ -111526,13 +111560,13 @@ function mailWerkzeuge(o) {
 
 // server.ts
 var PROTOKOLL = "2025-03-26";
-var VERSION = "1.8.2";
+var VERSION = "1.8.3";
 var WER = { session: "plugin-mail" };
 var lokaleWerkzeuge = (w) => w.map((x) => ({ ...x, name: x.name.replace(/^mail_/, "") }));
 async function verarbeite(defs, msg) {
   const id2 = msg.id;
   const antwort = (ergebnis) => ({ jsonrpc: "2.0", id: id2, result: ergebnis });
-  const fehler = (code2, text4) => ({ jsonrpc: "2.0", id: id2, error: { code: code2, message: text4 } });
+  const fehler = (code2, text5) => ({ jsonrpc: "2.0", id: id2, error: { code: code2, message: text5 } });
   if (id2 === undefined || id2 === null)
     return null;
   const params = typeof msg.params === "object" && msg.params !== null ? msg.params : {};
@@ -111558,8 +111592,8 @@ async function verarbeite(defs, msg) {
           return antwort({ content: [{ type: "text", text: typeof r.text === "string" ? r.text : JSON.stringify(r.text) }], structuredContent: r.struktur });
         return antwort({ content: [{ type: "text", text: JSON.stringify(r) }] });
       } catch (e) {
-        const text4 = e instanceof WerkzeugFehler ? e.message : `Interner Fehler: ${e instanceof Error ? e.message.slice(0, 200) : "unbekannt"}`;
-        return antwort({ isError: true, content: [{ type: "text", text: text4 }] });
+        const text5 = e instanceof WerkzeugFehler ? e.message : fehlerText(e, typeof a.konto === "string" ? a.konto : undefined);
+        return antwort({ isError: true, content: [{ type: "text", text: text5 }] });
       }
     }
     default:
@@ -111639,8 +111673,8 @@ if (import.meta.main) {
     pufferDatei: join5(daten, PUFFER_DATEI),
     nachholStand: join5(daten, NACHHOL_DATEI),
     zugeklappt: () => klappe.zu,
-    zustellen: (text4) => {
-      schreibe({ jsonrpc: "2.0", method: "notifications/leitstand/ereignis", params: { art: "mail.neu", text: text4, daten: {} } });
+    zustellen: (text5) => {
+      schreibe({ jsonrpc: "2.0", method: "notifications/leitstand/ereignis", params: { art: "mail.neu", text: text5, daten: {} } });
       return true;
     }
   });
@@ -111665,7 +111699,7 @@ if (import.meta.main) {
     zustelltest: (jetzt) => sucheZustelltest(baueKonten(process.env, fabrik), jetzt)
   });
   const defs = [...alle, taktWerkzeug(takt)];
-  const waechter = starteWaechter({ env: process.env, daten, log: log3, signal, melde: (art, text4, daten2) => schreibe({ jsonrpc: "2.0", method: "notifications/leitstand/ereignis", params: { art, text: text4, daten: daten2 } }) });
+  const waechter = starteWaechter({ env: process.env, daten, log: log3, signal, melde: (art, text5, daten2) => schreibe({ jsonrpc: "2.0", method: "notifications/leitstand/ereignis", params: { art, text: text5, daten: daten2 } }) });
   let rest = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk) => {

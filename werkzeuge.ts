@@ -6,6 +6,7 @@ import { Strukturiert, WerkzeugFehler, type Aufrufer, type Werkzeug } from './ty
 import { baueAntwort, baueNeu, baueRoh, ENTWURF_KOPF, entwurfKennung, ersetzeText, kuerzeOriginal, signaturTeil, zitatAnwenden, type Absender, type Anhang, type Original, type Person, type ZitatWahl } from './bau.ts';
 import { leseTriage, merkeTriage, normId, zaehleAlle } from './triage.ts';
 import { ImapVerbindung, type ImapLike, type ImapNachricht, type ImapSuche, type Umschlag } from './imap.ts';
+import { istDrosselung, serverGrund } from './fehlertext.ts';
 import { werkzeugKontext } from './imapzeit.ts';
 import { pruefePfad, sichererName, wurzelnAusUmgebung, type Wurzeln } from './pfade.ts';
 
@@ -251,12 +252,14 @@ const MAX_NEUE = 50;
 const MAX_GESENDET = 20;
 const UUID_KOPF = 'X-Universally-Unique-Identifier';
 
-/** Fehlertext für konto_pruefe: nur Art des Fehlers, nie die Antwort des Servers (kann Zugangsdaten enthalten). */
+/** Fehlertext für konto_pruefe: Art des Fehlers, dazu Code und Text des Servers, maskiert und auf 300 Zeichen gekürzt (fehlertext.ts). */
 function pruefFehler(e: unknown): string {
   const x = e as { authenticationFailed?: boolean; code?: unknown; name?: unknown };
-  if (x?.authenticationFailed) return 'Anmeldung abgelehnt';
+  const grund = serverGrund(e, 200);
+  if (x?.authenticationFailed) return `Anmeldung abgelehnt${grund ? ` ${grund}` : ''}`;
   const code = typeof x?.code === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(x.code) ? x.code : typeof x?.name === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(x.name) ? x.name : 'unbekannt';
-  return `Verbindung fehlgeschlagen (${code})`;
+  if (istDrosselung(e)) return `Konto gedrosselt (${code})${grund ? ` ${grund}` : ''}`.slice(0, 300);
+  return `Verbindung fehlgeschlagen (${code})${grund ? ` ${grund}` : ''}`.slice(0, 300);
 }
 
 export function mailWerkzeuge(o: MailOrt): Werkzeug[] {
