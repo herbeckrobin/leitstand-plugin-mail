@@ -81,6 +81,8 @@ export class ImapVerbindung {
     private leerlaufMs = 5 * 60 * 1000,
     /** Zeitlimit je Operation (A-2652). Ohne läuft alles unbegrenzt wie bisher, nur im Test. */
     private zeit: ImapZeit | null = null,
+    /** Meldet, wenn ein Client als offen gezählt wird oder zugeht (Diagnose A-3006). Jeder Client genau einmal je Richtung. */
+    private beobachter: { offen(): void; zu(): void } | null = null,
   ) {}
 
   /** Führt f mit einer verbundenen Sitzung aus, nie zwei gleichzeitig. Jede Operation darin hat das Zeitlimit. */
@@ -101,7 +103,8 @@ export class ImapVerbindung {
 
   private async verbunden(): Promise<ImapLike> {
     if (this.client?.usable) return this.client;
-    this.client = null;
+    // Ein nicht mehr nutzbarer Client hält sonst seinen Socket, bis imapflow ihn selbst aufgibt (A-3006).
+    if (this.client) this.kappe(this.client);
     this.ordnerCache = null;
     const c = await this.neu();
     // Fehler-Ereignisse fängt imapflow sonst als unbehandelt, der Prozess stürbe.
@@ -110,12 +113,17 @@ export class ImapVerbindung {
     if (this.zeit) await this.zeit.lauf('Verbinden', () => c.connect(), kappe);
     else await c.connect();
     this.client = c;
+    this.beobachter?.offen();
     return c;
   }
 
   /** Wirft eine hängende Verbindung weg, ohne auf den Server zu warten. Der nächste Aufruf verbindet neu. */
   private kappe(c: ImapLike): void {
-    if (this.client === c) this.client = null;
+    // Gezählt wird nur, was verbunden war: ein Client im Aufbau (Zeitlimit beim Verbinden) steht noch nicht in this.client.
+    if (this.client === c) {
+      this.client = null;
+      this.beobachter?.zu();
+    }
     this.ordnerCache = null;
     try {
       if (c.close) c.close();
@@ -131,9 +139,25 @@ export class ImapVerbindung {
   }
 
   async schliesse(): Promise<void> {
+    if (this.leer) clearTimeout(this.leer);
+    this.leer = null;
     const c = this.client;
-    this.client = null;
-    this.ordnerCache = null;
-    if (c?.usable) await c.logout().catch(() => {});
+    if (!c) return;
+    if (c.usable) {
+      this.client = null;
+      this.ordnerCache = null;
+      this.beobachter?.zu();
+      await c.logout().catch(() => {});
+      return;
+    }
+    // Nicht mehr nutzbar: kein Logout möglich, aber der Socket muss zu.
+    this.kappe(c);
+  }
+
+  /** Schließt nach der laufenden Operation, nie mittendrin. Für den Konten-Neubau bei geänderten Einstellungen. */
+  beende(): Promise<void> {
+    const lauf = this.kette.then(() => this.schliesse());
+    this.kette = lauf.catch(() => {});
+    return lauf;
   }
 }

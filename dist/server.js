@@ -1991,7 +1991,7 @@ var require_indexes = __commonJS((exports, module) => {
 
 // node_modules/thread-stream/index.js
 var require_thread_stream = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mailfehler/node_modules/thread-stream";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-imapreuse/node_modules/thread-stream";
   var { version } = require_package();
   var { EventEmitter } = __require("events");
   var { Worker } = __require("worker_threads");
@@ -2553,7 +2553,7 @@ var require_thread_stream = __commonJS((exports, module) => {
 
 // node_modules/pino/lib/transport.js
 var require_transport = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mailfehler/node_modules/pino/lib";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-imapreuse/node_modules/pino/lib";
   var { createRequire } = __require("module");
   var { existsSync } = __require("fs");
   var getCallers = require_caller();
@@ -50190,14 +50190,16 @@ class ImapVerbindung {
   neu;
   leerlaufMs;
   zeit;
+  beobachter;
   client = null;
   kette = Promise.resolve();
   leer = null;
   ordnerCache = null;
-  constructor(neu, leerlaufMs = 5 * 60 * 1000, zeit = null) {
+  constructor(neu, leerlaufMs = 5 * 60 * 1000, zeit = null, beobachter = null) {
     this.neu = neu;
     this.leerlaufMs = leerlaufMs;
     this.zeit = zeit;
+    this.beobachter = beobachter;
   }
   mit(f) {
     const lauf = this.kette.then(async () => {
@@ -50217,7 +50219,8 @@ class ImapVerbindung {
   async verbunden() {
     if (this.client?.usable)
       return this.client;
-    this.client = null;
+    if (this.client)
+      this.kappe(this.client);
     this.ordnerCache = null;
     const c = await this.neu();
     c.on?.("error", () => {});
@@ -50227,11 +50230,14 @@ class ImapVerbindung {
     else
       await c.connect();
     this.client = c;
+    this.beobachter?.offen();
     return c;
   }
   kappe(c) {
-    if (this.client === c)
+    if (this.client === c) {
       this.client = null;
+      this.beobachter?.zu();
+    }
     this.ordnerCache = null;
     try {
       if (c.close)
@@ -50245,11 +50251,25 @@ class ImapVerbindung {
     return this.ordnerCache;
   }
   async schliesse() {
+    if (this.leer)
+      clearTimeout(this.leer);
+    this.leer = null;
     const c = this.client;
-    this.client = null;
-    this.ordnerCache = null;
-    if (c?.usable)
+    if (!c)
+      return;
+    if (c.usable) {
+      this.client = null;
+      this.ordnerCache = null;
+      this.beobachter?.zu();
       await c.logout().catch(() => {});
+      return;
+    }
+    this.kappe(c);
+  }
+  beende() {
+    const lauf = this.kette.then(() => this.schliesse());
+    this.kette = lauf.catch(() => {});
+    return lauf;
   }
 }
 
@@ -50464,7 +50484,41 @@ function leseSignatur(env = process.env) {
   const klar = env.PLUGIN_SIGNATUR_TEXT?.trim() ?? "";
   return html || klar ? { html: html ?? "", text: klar } : null;
 }
-function baueKonten(env = process.env, fabrik = imapFlow, zeitOrt = standardZeit(env)) {
+
+class VerbindungsZaehler {
+  log;
+  offen = 0;
+  constructor(log) {
+    this.log = log;
+  }
+  fuer(konto) {
+    return {
+      offen: () => {
+        this.offen++;
+        this.log(`IMAP ${konto}: Verbindung ge\xF6ffnet, ${this.offen} offene Clients des Plugins`);
+      },
+      zu: () => {
+        this.offen = Math.max(0, this.offen - 1);
+        this.log(`IMAP ${konto}: Verbindung geschlossen, ${this.offen} offene Clients des Plugins`);
+      }
+    };
+  }
+}
+var KONTEN_SCHLUESSEL = ["PLUGIN_KONTEN", "PLUGIN_PASSWOERTER", "PLUGIN_SIGNATUR_HTML", "PLUGIN_SIGNATUR_TEXT", "PLUGIN_ABSENDER_NAME", "PLUGIN_IMAP_ZEITLIMIT_SEK"];
+var kontenAbdruck = (env) => JSON.stringify(KONTEN_SCHLUESSEL.map((k) => env[k] ?? null));
+function teileKonten(env = process.env, fabrik = imapFlow, zaehler) {
+  let stand = null;
+  return () => {
+    const abdruck = kontenAbdruck(env);
+    if (stand?.abdruck === abdruck)
+      return stand.konten;
+    for (const k of stand?.konten ?? [])
+      k.verbindung.beende().catch(() => {});
+    stand = { abdruck, konten: baueKonten(env, fabrik, undefined, zaehler) };
+    return stand.konten;
+  };
+}
+function baueKonten(env = process.env, fabrik = imapFlow, zeitOrt = standardZeit(env), zaehler) {
   const k = leseKonten(env);
   const p = lesePasswoerter(env);
   const sig = leseSignatur(env);
@@ -50490,7 +50544,7 @@ function baueKonten(env = process.env, fabrik = imapFlow, zeitOrt = standardZeit
       absender,
       loeschen: c.loeschen,
       nachholen: c.nachholen,
-      verbindung: new ImapVerbindung(neu, undefined, zeit),
+      verbindung: new ImapVerbindung(neu, undefined, zeit, zaehler?.fuer(c.name) ?? null),
       neuerClient: () => {
         const roh = neu();
         return zeit.umhuelle(roh, () => roh.close ? roh.close() : void roh.logout().catch(() => {}));
@@ -111560,7 +111614,7 @@ function mailWerkzeuge(o) {
 
 // server.ts
 var PROTOKOLL = "2025-03-26";
-var VERSION = "1.8.3";
+var VERSION = "1.8.4";
 var WER = { session: "plugin-mail" };
 var lokaleWerkzeuge = (w) => w.map((x) => ({ ...x, name: x.name.replace(/^mail_/, "") }));
 async function verarbeite(defs, msg) {
@@ -111667,7 +111721,8 @@ if (import.meta.main) {
   const schreibe = (j) => void process.stdout.write(`${JSON.stringify(j)}
 `);
   const fabrik = imapFlow;
-  const alle = lokaleWerkzeuge(mailWerkzeuge({ konten: () => baueKonten(process.env, fabrik), triageDatei: () => (mkdirSync4(daten, { recursive: true }), join5(daten, TRIAGE_DATEI)), pdf: textRenderer }));
+  const konten = teileKonten(process.env, fabrik, new VerbindungsZaehler(log3));
+  const alle = lokaleWerkzeuge(mailWerkzeuge({ konten, triageDatei: () => (mkdirSync4(daten, { recursive: true }), join5(daten, TRIAGE_DATEI)), pdf: textRenderer }));
   const klappe = { zu: false };
   const signal = new MailSignal({
     pufferDatei: join5(daten, PUFFER_DATEI),
@@ -111696,7 +111751,7 @@ if (import.meta.main) {
     triage: () => ({ an: /^(true|1|ja)$/i.test(process.env.PLUGIN_TRIAGE_AN?.trim() ?? ""), taktMin: Math.min(1440, Math.max(1, Number(process.env.PLUGIN_TRIAGE_TAKT_MIN) || 10)) }),
     log: log3,
     stoerungen: () => stoerungen.nimm(),
-    zustelltest: (jetzt) => sucheZustelltest(baueKonten(process.env, fabrik), jetzt)
+    zustelltest: (jetzt) => sucheZustelltest(konten(), jetzt)
   });
   const defs = [...alle, taktWerkzeug(takt)];
   const waechter = starteWaechter({ env: process.env, daten, log: log3, signal, melde: (art, text5, daten2) => schreibe({ jsonrpc: "2.0", method: "notifications/leitstand/ereignis", params: { art, text: text5, daten: daten2 } }) });

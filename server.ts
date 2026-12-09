@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fehlerText } from './fehlertext.ts';
-import { baueKonten, leseKonten, lesePasswoerter, type ImapFabrik } from './konten.ts';
+import { leseKonten, lesePasswoerter, teileKonten, VerbindungsZaehler, type ImapFabrik } from './konten.ts';
 import { imapFlow } from './imap.ts';
 import { stoerungen } from './imapzeit.ts';
 import { sucheZustelltest } from './zustelltest.ts';
@@ -20,7 +20,7 @@ import { mailWerkzeuge } from './werkzeuge.ts';
 // Der Text einer Meldung enthält nur Kontoname und Zahlen, nie Betreff, Adresse oder Inhalt.
 
 const PROTOKOLL = '2025-03-26';
-const VERSION = '1.8.3';
+const VERSION = '1.8.4';
 
 /** Zahlen des Ereignisses mail.neu, Form wie im Vertrag mit dem Kern (mailNeuDaten). */
 export interface MailNeuDaten {
@@ -154,7 +154,9 @@ if (import.meta.main) {
   const log = (z: string): void => void process.stderr.write(`${new Date().toISOString()} ${z}\n`);
   const schreibe = (j: Json): void => void process.stdout.write(`${JSON.stringify(j)}\n`);
   const fabrik: ImapFabrik = imapFlow;
-  const alle = lokaleWerkzeuge(mailWerkzeuge({ konten: () => baueKonten(process.env, fabrik), triageDatei: () => (mkdirSync(daten, { recursive: true }), join(daten, TRIAGE_DATEI)), pdf: textRenderer }));
+  // Ein Satz Konten für alle Aufrufe (A-3006): eine Verbindung je Konto statt einer je Werkzeugaufruf.
+  const konten = teileKonten(process.env, fabrik, new VerbindungsZaehler(log));
+  const alle = lokaleWerkzeuge(mailWerkzeuge({ konten, triageDatei: () => (mkdirSync(daten, { recursive: true }), join(daten, TRIAGE_DATEI)), pdf: textRenderer }));
   const klappe = { zu: false };
   // Der Text ist fertig (roh): der Kern stellt ihn unverändert zu, daten bleibt leer.
   const signal = new MailSignal({
@@ -183,7 +185,7 @@ if (import.meta.main) {
     triage: () => ({ an: /^(true|1|ja)$/i.test(process.env.PLUGIN_TRIAGE_AN?.trim() ?? ''), taktMin: Math.min(1440, Math.max(1, Number(process.env.PLUGIN_TRIAGE_TAKT_MIN) || 10)) }),
     log,
     stoerungen: () => stoerungen.nimm(),
-    zustelltest: (jetzt) => sucheZustelltest(baueKonten(process.env, fabrik), jetzt),
+    zustelltest: (jetzt) => sucheZustelltest(konten(), jetzt),
   });
   const defs = [...alle, taktWerkzeug(takt)];
   const waechter = starteWaechter({ env: process.env, daten, log, signal, melde: (art, text, daten) => schreibe({ jsonrpc: '2.0', method: 'notifications/leitstand/ereignis', params: { art, text, daten } }) });
