@@ -19,7 +19,7 @@ import { mailWerkzeuge } from './werkzeuge.ts';
 // Der Text einer Meldung enthält nur Kontoname und Zahlen, nie Betreff, Adresse oder Inhalt.
 
 const PROTOKOLL = '2025-03-26';
-const VERSION = '1.8.1';
+const VERSION = '1.8.2';
 
 /** Zahlen des Ereignisses mail.neu, Form wie im Vertrag mit dem Kern (mailNeuDaten). */
 export interface MailNeuDaten {
@@ -97,7 +97,13 @@ export function starteWaechter(o: WaechterStart): Waechter[] {
     return [];
   }
   const aus: Waechter[] = [];
+  // Das Signal trägt kein Konto (nur Zahlen), ein Filter nach der Meldung geht nicht: ohne Wächter entsteht kein mail.neu.
+  const mitWaechter = k.wert.filter((c) => c.nachholen);
   for (const c of k.wert) {
+    if (!c.nachholen) {
+      o.log(`Wächter ${c.name} aus: nachholen false`);
+      continue;
+    }
     const pass = p.wert[c.name];
     if (!pass) {
       o.log(`Wächter ${c.name} aus: kein Passwort`);
@@ -122,7 +128,7 @@ export function starteWaechter(o: WaechterStart): Waechter[] {
     w.start();
     aus.push(w);
   }
-  o.log(`Wächter: ${aus.length} von ${k.wert.length} Konten`);
+  o.log(`Wächter: ${aus.length} von ${mitWaechter.length} Konten`);
   return aus;
 }
 

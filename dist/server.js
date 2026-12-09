@@ -1991,7 +1991,7 @@ var require_indexes = __commonJS((exports, module) => {
 
 // node_modules/thread-stream/index.js
 var require_thread_stream = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-entwurftext/node_modules/thread-stream";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-nachholen/node_modules/thread-stream";
   var { version } = require_package();
   var { EventEmitter } = __require("events");
   var { Worker } = __require("worker_threads");
@@ -2553,7 +2553,7 @@ var require_thread_stream = __commonJS((exports, module) => {
 
 // node_modules/pino/lib/transport.js
 var require_transport = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-entwurftext/node_modules/pino/lib";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-nachholen/node_modules/pino/lib";
   var { createRequire } = __require("module");
   var { existsSync } = __require("fs");
   var getCallers = require_caller();
@@ -50402,9 +50402,11 @@ function leseKonten(env = process.env) {
       return { ok: false, fehler: `Konto ${name2}: port ung\xFCltig` };
     if (o.loeschen !== undefined && o.loeschen !== "expunge" && o.loeschen !== "papierkorb")
       return { ok: false, fehler: `Konto ${name2}: loeschen muss expunge oder papierkorb sein` };
+    if (o.nachholen !== undefined && typeof o.nachholen !== "boolean")
+      return { ok: false, fehler: `Konto ${name2}: nachholen muss true oder false sein` };
     if (konten.some((k) => k.name === name2))
       return { ok: false, fehler: `Konto ${name2} steht doppelt in konten` };
-    konten.push({ name: name2, host, port, benutzer, adresse: text(o.adresse) ?? benutzer, anzeigename: text(o.anzeigename), loeschen: o.loeschen === "papierkorb" ? "papierkorb" : "expunge" });
+    konten.push({ name: name2, host, port, benutzer, adresse: text(o.adresse) ?? benutzer, anzeigename: text(o.anzeigename), loeschen: o.loeschen === "papierkorb" ? "papierkorb" : "expunge", nachholen: o.nachholen !== false });
   }
   return { ok: true, wert: konten };
 }
@@ -50456,6 +50458,7 @@ function baueKonten(env = process.env, fabrik = imapFlow, zeitOrt = standardZeit
       name: c.name,
       absender,
       loeschen: c.loeschen,
+      nachholen: c.nachholen,
       verbindung: new ImapVerbindung(neu, undefined, zeit),
       neuerClient: () => {
         const roh = neu();
@@ -111383,7 +111386,7 @@ function mailWerkzeuge(o) {
       nurLesen: true,
       schema: { type: "object", properties: {} },
       aufruf: async () => {
-        const konten = aktuell();
+        const konten = aktuell().filter((k) => k.nachholen !== false);
         const anzahl = await zaehleAlle(konten.map((k) => ({
           id: k.name,
           neu: () => {
@@ -111523,7 +111526,7 @@ function mailWerkzeuge(o) {
 
 // server.ts
 var PROTOKOLL = "2025-03-26";
-var VERSION = "1.8.1";
+var VERSION = "1.8.2";
 var WER = { session: "plugin-mail" };
 var lokaleWerkzeuge = (w) => w.map((x) => ({ ...x, name: x.name.replace(/^mail_/, "") }));
 async function verarbeite(defs, msg) {
@@ -111575,7 +111578,12 @@ function starteWaechter(o) {
     return [];
   }
   const aus = [];
+  const mitWaechter = k.wert.filter((c) => c.nachholen);
   for (const c of k.wert) {
+    if (!c.nachholen) {
+      o.log(`W\xE4chter ${c.name} aus: nachholen false`);
+      continue;
+    }
     const pass = p.wert[c.name];
     if (!pass) {
       o.log(`W\xE4chter ${c.name} aus: kein Passwort`);
@@ -111602,7 +111610,7 @@ function starteWaechter(o) {
     w.start();
     aus.push(w);
   }
-  o.log(`W\xE4chter: ${aus.length} von ${k.wert.length} Konten`);
+  o.log(`W\xE4chter: ${aus.length} von ${mitWaechter.length} Konten`);
   return aus;
 }
 function datenOrdner(env2) {
