@@ -74,6 +74,32 @@ describe('Wächter und Ereignis mail.neu', () => {
     await Promise.all(w.map((x) => x.stop()));
   });
 
+  test('nachholen false: kein Wächter, kein mail.neu für das Konto, das andere läuft (A-3000)', async () => {
+    const konten = JSON.stringify([
+      { name: 'privat', host: 'imap.example.test', benutzer: 'robin@example.test', nachholen: false },
+      { name: 'firma', host: 'imap.example.test', benutzer: 'a@example.test' },
+    ]);
+    const d = new WaechterDoppel();
+    const { w, meldungen, logs } = starte({ PLUGIN_KONTEN: konten, PLUGIN_PASSWOERTER: JSON.stringify({ privat: 'p1', firma: 'p2' }) }, d);
+    expect(w.length).toBe(1);
+    expect(logs).toContain('Wächter privat aus: nachholen false');
+    await warte(() => logs.some((z) => z.includes('Wächter firma: verbunden')));
+    d.uidNext.INBOX = 6;
+    d.ausloesen('exists');
+    await warte(() => meldungen.length === 1);
+    expect(meldungen.map((m) => (m.daten as { konto: string }).konto)).toEqual(['firma']);
+    await Promise.all(w.map((x) => x.stop()));
+  });
+
+  test('Feld nachholen: fehlt = true, false bleibt false, kein Boolean ist ein Fehler', () => {
+    const k = (extra: string) => leseKonten({ PLUGIN_KONTEN: `[{"name":"a","host":"h","benutzer":"u"${extra}}]` });
+    const wert = (r: ReturnType<typeof leseKonten>) => (r.ok ? r.wert[0]!.nachholen : 'fehler');
+    expect(wert(k(''))).toBe(true);
+    expect(wert(k(',"nachholen":true'))).toBe(true);
+    expect(wert(k(',"nachholen":false'))).toBe(false);
+    expect(wert(k(',"nachholen":"nein"'))).toBe('fehler');
+  });
+
   test('Lücke nach einem Neustart zählt genau einmal (Stand aus daten/)', async () => {
     mkdirSync(daten, { recursive: true });
     writeFileSync(join(daten, 'stand-privat.json'), JSON.stringify({ INBOX: { uidNext: 2, uidValidity: '1' }, Gesendet: { uidNext: 3, uidValidity: '1' } }));

@@ -23,6 +23,8 @@ export interface Konto {
   loeschen?: 'expunge' | 'papierkorb';
   /** Frische Verbindung abseits der gemeinsamen (nachhol_zaehle meldet sich selbst an und ab). Wirft ohne Zugang. */
   neuerClient?: () => ImapLike | Promise<ImapLike>;
+  /** false: nicht in nachhol_zaehle (Standard true). Alle anderen Werkzeuge nutzen das Konto voll. */
+  nachholen?: boolean;
 }
 
 export interface MailOrt {
@@ -732,7 +734,7 @@ export function mailWerkzeuge(o: MailOrt): Werkzeug[] {
       nurLesen: true,
       schema: { type: 'object', properties: {} },
       aufruf: async () => {
-        const konten = aktuell();
+        const konten = aktuell().filter((k) => k.nachholen !== false);
         const anzahl = await zaehleAlle(
           konten.map((k) => ({
             id: k.name,

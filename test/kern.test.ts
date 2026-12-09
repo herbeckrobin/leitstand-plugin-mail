@@ -249,6 +249,30 @@ describe('nachhol_zaehle', () => {
     expect(r.struktur).toEqual({ anzahl: null });
   });
 
+  test('nachholen false nimmt das Konto aus der Zählung, fehlt das Feld, zählt es (A-3000)', async () => {
+    const pass = JSON.stringify({ privat: 'x', firma: 'y' });
+    const konten = (privatNachholen: unknown) =>
+      JSON.stringify([
+        { name: 'privat', host: 'h', benutzer: 'a', ...(privatNachholen === undefined ? {} : { nachholen: privatNachholen }) },
+        { name: 'firma', host: 'h', benutzer: 'b' },
+      ]);
+    const zaehle = async (privatNachholen: unknown) => {
+      const rufe = werkzeug(() => new KernDoppel(inbox([alt(1, '<a@x>')], 2)), { PLUGIN_KONTEN: konten(privatNachholen), PLUGIN_PASSWOERTER: pass }, join(wurzel, `triage-n-${String(privatNachholen)}.json`));
+      return (await rufe('nachhol_zaehle')).struktur;
+    };
+    expect(await zaehle(undefined)).toEqual({ anzahl: 2 });
+    expect(await zaehle(true)).toEqual({ anzahl: 2 });
+    expect(await zaehle(false)).toEqual({ anzahl: 1 });
+  });
+
+  test('nachholen false: das Konto bleibt für andere Werkzeuge da, ein unlesbares Konto stört die Zählung nicht', async () => {
+    const konten = JSON.stringify([{ name: 'privat', host: 'h', benutzer: 'a', nachholen: false }]);
+    // Ohne Passwort wäre das Konto nicht lesbar (anzahl null), ausgenommen zählt es nicht mit.
+    const rufe = werkzeug(new KernDoppel(inbox([], 1)), { PLUGIN_KONTEN: konten, PLUGIN_PASSWOERTER: '{}' });
+    expect((await rufe('nachhol_zaehle')).struktur).toEqual({ anzahl: 0 });
+    expect(baueKonten({ PLUGIN_KONTEN: konten, PLUGIN_PASSWOERTER: '{}' }).map((k) => k.name)).toEqual(['privat']);
+  });
+
   test('Ausfall: ein Konto ohne Passwort macht anzahl zu null', async () => {
     const rufe = werkzeug(new KernDoppel(inbox([], 1)), { PLUGIN_KONTEN: KONTEN, PLUGIN_PASSWOERTER: '{}' });
     expect((await rufe('nachhol_zaehle')).struktur).toEqual({ anzahl: null });

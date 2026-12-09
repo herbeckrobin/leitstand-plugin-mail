@@ -69,7 +69,7 @@ Nicht gebaut: Vorschau auf der Review-Karte und die Tagesablauf-Einstellung (ADR
 
 ## Einstellungen
 
-- `konten` (Pflicht): JSON-Liste, je Eintrag `name`, `host`, `benutzer`, optional `port` (993), `adresse`, `anzeigename` (From-Name des Kontos, ohne ihn gilt `absender_name`, nie der Kontoname), `loeschen` (`expunge` oder `papierkorb`, Gmail braucht `papierkorb`). Setzbar mit `plugin_wert_setzen`.
+- `konten` (Pflicht): JSON-Liste, je Eintrag `name`, `host`, `benutzer`, optional `port` (993), `adresse`, `anzeigename` (From-Name des Kontos, ohne ihn gilt `absender_name`, nie der Kontoname), `loeschen` (`expunge` oder `papierkorb`, Gmail braucht `papierkorb`), `nachholen` (Standard `true`): `false` nimmt das Konto aus `nachhol_zaehle`, dem stündlichen Nachhol-Hinweis und `mail.neu` (für das Konto läuft kein Wächter). Lesen, Suchen und Entwürfe bleiben voll nutzbar. Setzbar mit `plugin_wert_setzen`.
 - `passwoerter` (Pflicht, geheim): JSON-Objekt Kontoname auf Passwort, Google mit App-Passwort. Nur das Fenster trägt es ein (Schlüsselbund). Ein Parsefehler nennt nie einen Teil des Werts.
 - `triage_an` (Standard aus), `triage_takt_min` (Standard 10): Mail-Triage im Takt, siehe "Takt und Aktionen".
 - `imap_zeitlimit_sek` (Standard 60, 5 bis 3600): Grenze je IMAP-Operation (Verbinden, Befehl, Abholen). Läuft sie ab, schließt das Plugin die Verbindung, der nächste Aufruf verbindet neu, der Fehler nennt Werkzeug, Operation und Grenze, und der Takt meldet die Störung `mail.imap`. Schlief der Mac in der Zeit (gemessen mit `sysctl`, nur bei einem Abbruch) und bleibt die Dauer ohne Schlaf unter der Grenze, steht nur eine Logzeile im Log. Der Wächter (IDLE) ist ausgenommen.

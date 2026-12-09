@@ -16,6 +16,8 @@ export interface KontoKonfig {
   /** Eigener Anzeigename des Kontos. Fehlt er, greift die Einstellung `absender_name`, nie der Kontoname (A-2395). */
   anzeigename: string | null;
   loeschen: 'expunge' | 'papierkorb';
+  /** false nimmt das Konto aus Nachhol-Zählung, Takt-Hinweis und mail.neu (Wächter startet nicht). Lesen und Entwürfe bleiben. Fehlt es, gilt true (A-3000). */
+  nachholen: boolean;
 }
 
 type Umgebung = Record<string, string | undefined>;
@@ -44,8 +46,9 @@ export function leseKonten(env: Umgebung = process.env): Ergebnis<KontoKonfig[]>
     const port = o.port === undefined ? 993 : o.port;
     if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, fehler: `Konto ${name}: port ungültig` };
     if (o.loeschen !== undefined && o.loeschen !== 'expunge' && o.loeschen !== 'papierkorb') return { ok: false, fehler: `Konto ${name}: loeschen muss expunge oder papierkorb sein` };
+    if (o.nachholen !== undefined && typeof o.nachholen !== 'boolean') return { ok: false, fehler: `Konto ${name}: nachholen muss true oder false sein` };
     if (konten.some((k) => k.name === name)) return { ok: false, fehler: `Konto ${name} steht doppelt in konten` };
-    konten.push({ name, host, port, benutzer, adresse: text(o.adresse) ?? benutzer, anzeigename: text(o.anzeigename), loeschen: o.loeschen === 'papierkorb' ? 'papierkorb' : 'expunge' });
+    konten.push({ name, host, port, benutzer, adresse: text(o.adresse) ?? benutzer, anzeigename: text(o.anzeigename), loeschen: o.loeschen === 'papierkorb' ? 'papierkorb' : 'expunge', nachholen: o.nachholen !== false });
   }
   return { ok: true, wert: konten };
 }
@@ -102,6 +105,7 @@ export function baueKonten(env: Umgebung = process.env, fabrik: ImapFabrik = ima
       name: c.name,
       absender,
       loeschen: c.loeschen,
+      nachholen: c.nachholen,
       verbindung: new ImapVerbindung(neu, undefined, zeit),
       // Eigene Verbindung für nachhol_zaehle: dieselbe Grenze, bei Abbruch wird sie hart geschlossen.
       neuerClient: () => {
