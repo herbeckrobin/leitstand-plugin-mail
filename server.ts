@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { fehlerText } from './fehlertext.ts';
 import { baueKonten, leseKonten, lesePasswoerter, type ImapFabrik } from './konten.ts';
 import { imapFlow } from './imap.ts';
 import { stoerungen } from './imapzeit.ts';
@@ -19,7 +20,7 @@ import { mailWerkzeuge } from './werkzeuge.ts';
 // Der Text einer Meldung enthält nur Kontoname und Zahlen, nie Betreff, Adresse oder Inhalt.
 
 const PROTOKOLL = '2025-03-26';
-const VERSION = '1.8.2';
+const VERSION = '1.8.3';
 
 /** Zahlen des Ereignisses mail.neu, Form wie im Vertrag mit dem Kern (mailNeuDaten). */
 export interface MailNeuDaten {
@@ -60,7 +61,7 @@ export async function verarbeite(defs: Werkzeug[], msg: Json): Promise<Json | nu
         if (r instanceof Strukturiert) return antwort({ content: [{ type: 'text', text: typeof r.text === 'string' ? r.text : JSON.stringify(r.text) }], structuredContent: r.struktur });
         return antwort({ content: [{ type: 'text', text: JSON.stringify(r) }] });
       } catch (e) {
-        const text = e instanceof WerkzeugFehler ? e.message : `Interner Fehler: ${e instanceof Error ? e.message.slice(0, 200) : 'unbekannt'}`;
+        const text = e instanceof WerkzeugFehler ? e.message : fehlerText(e, typeof a.konto === 'string' ? a.konto : undefined);
         return antwort({ isError: true, content: [{ type: 'text', text }] });
       }
     }
