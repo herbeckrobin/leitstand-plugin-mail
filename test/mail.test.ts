@@ -53,10 +53,10 @@ beforeEach(() => {
   daten = join(wurzel, `daten-${++nr}`);
 });
 
-const starte = (env: Record<string, string | undefined>, d: WaechterDoppel) => {
+const starte = (env: Record<string, string | undefined>, d: WaechterDoppel, statusMs?: number) => {
   const meldungen: { art: string; text: string; daten: unknown }[] = [];
   const logs: string[] = [];
-  const w = starteWaechter({ env, daten, melde: (art, text, d) => meldungen.push({ art, text, daten: d }), log: (z) => logs.push(z), client: () => d, sentMs: 3600_000, backoffMinMs: 5 });
+  const w = starteWaechter({ env, daten, melde: (art, text, d) => meldungen.push({ art, text, daten: d }), log: (z) => logs.push(z), client: () => d, sentMs: 3600_000, backoffMinMs: 5, statusMs });
   return { w, meldungen, logs };
 };
 
@@ -147,6 +147,63 @@ describe('Wächter und Ereignis mail.neu', () => {
     };
     const { w, logs } = starte({ PLUGIN_KONTEN: KONTEN, PLUGIN_PASSWOERTER: PASS }, d);
     await warte(() => logs.filter((z) => z.includes('warte')).length >= 2);
+    await Promise.all(w.map((x) => x.stop()));
+  });
+
+  test('EXISTS während eines laufenden Abgleichs führt zu einem zweiten Abgleich und zur Meldung (A-3056)', async () => {
+    const d = new WaechterDoppel();
+    let freigeben: () => void = () => {};
+    let sperre: Promise<void> | null = null;
+    const original = d.status.bind(d);
+    d.status = async (pfad: string) => {
+      const stand = await original(pfad);
+      // Der erste STATUS nach dem Verbinden hält an und liefert den Stand von vorher.
+      const s = sperre;
+      sperre = null;
+      if (s) await s;
+      return stand;
+    };
+    const { w, meldungen, logs } = starte({ PLUGIN_KONTEN: KONTEN, PLUGIN_PASSWOERTER: PASS }, d);
+    await warte(() => logs.some((z) => z.includes('verbunden')));
+    sperre = new Promise<void>((r) => (freigeben = r));
+    d.ausloesen('exists');
+    await Bun.sleep(10);
+    d.uidNext.INBOX = 6;
+    d.ausloesen('exists');
+    await Bun.sleep(10);
+    expect(meldungen).toEqual([]);
+    freigeben();
+    await warte(() => meldungen.length === 1);
+    expect(meldungen[0]).toEqual({ art: 'mail.neu', text: 'privat: 1 neu', daten: { konto: 'privat', neu: 1, gesendet: 0 } });
+    // Eine Logzeile je Zählung: Konto, Ordner, UIDNEXT alt und neu
+    expect(logs).toContain('Wächter privat: zaehlung, INBOX: UIDNEXT von 5 auf 6, offen 1');
+    await Promise.all(w.map((x) => x.stop()));
+  });
+
+  test('hängender STATUS: nach der Frist Logzeile, Verbindung zu, Neuverbindung zählt nach (A-3056)', async () => {
+    const d = new WaechterDoppel();
+    d.connect = async () => {
+      d.usable = true;
+    };
+    let haenge = false;
+    const original = d.status.bind(d);
+    d.status = (pfad: string) => {
+      if (haenge) {
+        haenge = false;
+        return new Promise(() => {});
+      }
+      return original(pfad);
+    };
+    const { w, meldungen, logs } = starte({ PLUGIN_KONTEN: KONTEN, PLUGIN_PASSWOERTER: PASS }, d, 30);
+    await warte(() => logs.filter((z) => z.includes('verbunden')).length === 1);
+    haenge = true;
+    d.uidNext.INBOX = 6;
+    d.ausloesen('exists');
+    await warte(() => logs.some((z) => z.includes('STATUS INBOX ohne Antwort nach')));
+    await warte(() => logs.filter((z) => z.includes(', verbunden in')).length === 2);
+    await warte(() => meldungen.length === 1);
+    expect(meldungen[0]!.text).toBe('privat: 1 neu');
+    expect(logs.some((z) => z.includes('warte, STATUS ohne Antwort, neuer Versuch'))).toBe(true);
     await Promise.all(w.map((x) => x.stop()));
   });
 });

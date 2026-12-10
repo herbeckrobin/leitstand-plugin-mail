@@ -1991,7 +1991,7 @@ var require_indexes = __commonJS((exports, module) => {
 
 // node_modules/thread-stream/index.js
 var require_thread_stream = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-imapreuse/node_modules/thread-stream";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-waechter/node_modules/thread-stream";
   var { version } = require_package();
   var { EventEmitter } = __require("events");
   var { Worker } = __require("worker_threads");
@@ -2553,7 +2553,7 @@ var require_thread_stream = __commonJS((exports, module) => {
 
 // node_modules/pino/lib/transport.js
 var require_transport = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-imapreuse/node_modules/pino/lib";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-waechter/node_modules/pino/lib";
   var { createRequire } = __require("module");
   var { existsSync } = __require("fs");
   var getCallers = require_caller();
@@ -98974,6 +98974,8 @@ class Waechter {
   versuch = 0;
   takt = null;
   pruefend = false;
+  nochmal = false;
+  beende = null;
   offen = { anzahl: 0, gesendet: 0 };
   verbindungen = 0;
   constructor(ort) {
@@ -99043,6 +99045,7 @@ class Waechter {
     const t2 = Date.now();
     let geschlossen = () => {};
     const zu = new Promise((r) => geschlossen = r);
+    this.beende = geschlossen;
     c.on("close", () => geschlossen("Verbindung geschlossen"));
     c.on("error", (e) => geschlossen(`Fehler ${e instanceof Error ? e.name : "unbekannt"}`));
     try {
@@ -99053,7 +99056,7 @@ class Waechter {
       this.sentPfad = ordner.find((o) => o.specialUse === "\\Sent")?.path ?? null;
       await this.abgleich(c);
       await c.mailboxOpen("INBOX");
-      c.on("exists", () => void this.abgleich(c));
+      c.on("exists", () => void this.abgleich(c, true));
       this.z("verbunden", `verbunden in ${Date.now() - t2} ms${this.sentPfad ? "" : ", kein Gesendet-Ordner"}`);
       if (this.takt)
         clearInterval(this.takt);
@@ -99072,14 +99075,31 @@ class Waechter {
       return grund;
     }
   }
-  async abgleich(c) {
-    if (this.pruefend || !c.usable)
+  async abgleich(c, ausExists = false) {
+    if (!c.usable)
       return;
+    if (this.pruefend) {
+      if (ausExists)
+        this.nochmal = true;
+      return;
+    }
     this.pruefend = true;
+    try {
+      do {
+        this.nochmal = false;
+        if (!await this.zaehle(c))
+          break;
+      } while (this.nochmal && this.aktiv && c.usable);
+    } finally {
+      this.pruefend = false;
+      this.nochmal = false;
+    }
+  }
+  async zaehle(c) {
     try {
       for (const [pfad, art] of [["INBOX", "anzahl"], ...this.sentPfad ? [[this.sentPfad, "gesendet"]] : []]) {
         try {
-          const s = await c.status(pfad, { uidNext: true, uidValidity: true });
+          const s = await this.statusMitFrist(c, pfad);
           if (typeof s.uidNext !== "number")
             continue;
           const jetzt = { uidNext: s.uidNext, uidValidity: String(s.uidValidity ?? "") };
@@ -99093,9 +99113,14 @@ class Waechter {
             this.z("basis", `${art === "anzahl" ? "INBOX" : "Gesendet"}: UIDVALIDITY ge\xE4ndert, neue Basis ohne Z\xE4hlung`);
             continue;
           }
-          if (jetzt.uidNext > alt.uidNext)
+          if (jetzt.uidNext > alt.uidNext) {
             this.offen[art] += jetzt.uidNext - alt.uidNext;
-        } catch {}
+            this.z("zaehlung", `${art === "anzahl" ? "INBOX" : "Gesendet"}: UIDNEXT von ${alt.uidNext} auf ${jetzt.uidNext}, offen ${this.offen.anzahl + this.offen.gesendet}`);
+          }
+        } catch (e) {
+          if (e instanceof StatusFrist)
+            throw e;
+        }
       }
       if (this.offen.anzahl + this.offen.gesendet > 0) {
         const zuMelden = { ...this.offen };
@@ -99103,10 +99128,40 @@ class Waechter {
         this.offen = { anzahl: this.offen.anzahl - zuMelden.anzahl, gesendet: this.offen.gesendet - zuMelden.gesendet };
       }
       this.speichereStand();
-    } catch {} finally {
-      this.pruefend = false;
+      return true;
+    } catch (e) {
+      if (e instanceof StatusFrist)
+        return false;
+      return true;
     }
   }
+  async statusMitFrist(c, pfad) {
+    const frist = this.ort.statusMs ?? STATUS_FRIST_MS;
+    let timer;
+    const anfrage = c.status(pfad, { uidNext: true, uidValidity: true });
+    anfrage.catch(() => {});
+    try {
+      return await Promise.race([
+        anfrage,
+        new Promise((_2, nein) => {
+          timer = setTimeout(() => nein(new StatusFrist), frist);
+        })
+      ]);
+    } catch (e) {
+      if (e instanceof StatusFrist) {
+        this.z("fehler", `STATUS ${pfad} ohne Antwort nach ${Math.round(frist / 1000)} s, Verbindung wird neu aufgebaut`);
+        c.logout().catch(() => {});
+        this.beende?.("STATUS ohne Antwort");
+      }
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+var STATUS_FRIST_MS = 20000;
+
+class StatusFrist extends Error {
 }
 function imapClient(o) {
   return imapFlow({ host: o.host, port: o.port ?? 993, user: o.user, pass: o.pass });
@@ -111614,7 +111669,7 @@ function mailWerkzeuge(o) {
 
 // server.ts
 var PROTOKOLL = "2025-03-26";
-var VERSION = "1.8.4";
+var VERSION = "1.8.5";
 var WER = { session: "plugin-mail" };
 var lokaleWerkzeuge = (w) => w.map((x) => ({ ...x, name: x.name.replace(/^mail_/, "") }));
 async function verarbeite(defs, msg) {
@@ -111693,7 +111748,8 @@ function starteWaechter(o) {
       zustand: (z) => o.log(`W\xE4chter ${c.name}: ${z.art}, ${z.text}`),
       standDatei: join5(o.daten, `stand-${sichererName(c.name)}.json`),
       sentMs: o.sentMs,
-      backoffMinMs: o.backoffMinMs
+      backoffMinMs: o.backoffMinMs,
+      statusMs: o.statusMs
     });
     w.start();
     aus.push(w);

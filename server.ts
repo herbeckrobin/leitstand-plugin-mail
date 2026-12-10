@@ -20,7 +20,7 @@ import { mailWerkzeuge } from './werkzeuge.ts';
 // Der Text einer Meldung enthält nur Kontoname und Zahlen, nie Betreff, Adresse oder Inhalt.
 
 const PROTOKOLL = '2025-03-26';
-const VERSION = '1.8.4';
+const VERSION = '1.8.5';
 
 /** Zahlen des Ereignisses mail.neu, Form wie im Vertrag mit dem Kern (mailNeuDaten). */
 export interface MailNeuDaten {
@@ -81,6 +81,7 @@ export interface WaechterStart {
   client?: (z: { host: string; port: number; user: string; pass: string }) => ImapClient;
   sentMs?: number;
   backoffMinMs?: number;
+  statusMs?: number;
   /** Mit Signal geht jede Zahl des Wächters durch den Puffer und kommt als Ereignis mit fertigem Text (roh) an, ohne bleibt es bei melde. */
   signal?: MailSignal;
 }
@@ -125,6 +126,7 @@ export function starteWaechter(o: WaechterStart): Waechter[] {
       standDatei: join(o.daten, `stand-${sichererName(c.name)}.json`),
       sentMs: o.sentMs,
       backoffMinMs: o.backoffMinMs,
+      statusMs: o.statusMs,
     });
     w.start();
     aus.push(w);
