@@ -27,7 +27,9 @@ export interface WaechterOrt {
   /** Neue Mails seit dem letzten Stand, nur Zahlen. */
   melde: (neu: { anzahl: number; gesendet: number }) => void;
   /** Zustand für das Log, nur Wörter und Zahlen. */
-  zustand?: (z: { art: 'verbunden' | 'getrennt' | 'warte' | 'basis' | 'fehler'; text: string }) => void;
+  zustand?: (z: { art: ZustandArt; text: string }) => void;
+  /** Frist je STATUS-Befehl, Standard STATUS_FRIST_MS. Für Tests. */
+  statusMs?: number;
   /** Gesendet-Ordner nachsehen, Standard 60 s. */
   sentMs?: number;
   backoffMinMs?: number;
@@ -38,7 +40,9 @@ export interface WaechterOrt {
   schlafe?: (ms: number) => Promise<void>;
 }
 
-type Stand = { uidNext: number; uidValidity: string };
+type ZustandArt = 'verbunden' | 'getrennt' | 'warte' | 'basis' | 'fehler' | 'zaehlung';
+
+type Stand ={ uidNext: number; uidValidity: string };
 
 export class Waechter {
   private client: ImapClient | null = null;
@@ -48,6 +52,10 @@ export class Waechter {
   private versuch = 0;
   private takt: ReturnType<typeof setInterval> | null = null;
   private pruefend = false;
+  // Ein EXISTS kam während eines laufenden Abgleichs: danach noch einmal abgleichen.
+  private nochmal = false;
+  // Beendet das laufende Verbindungsleben mit einem Grund (Hänger im STATUS).
+  private beende: ((grund: string) => void) | null = null;
   // Gezählt, aber noch nicht gemeldet (melde warf).
   private offen = { anzahl: 0, gesendet: 0 };
   verbindungen = 0;
@@ -77,7 +85,7 @@ export class Waechter {
     }
   }
 
-  private z(art: 'verbunden' | 'getrennt' | 'warte' | 'basis' | 'fehler', text: string): void {
+  private z(art: ZustandArt, text: string): void {
     this.ort.zustand?.({ art, text });
   }
 
@@ -124,6 +132,7 @@ export class Waechter {
     const t = Date.now();
     let geschlossen: (grund: string) => void = () => {};
     const zu = new Promise<string>((r) => (geschlossen = r));
+    this.beende = geschlossen;
     c.on('close', () => geschlossen('Verbindung geschlossen'));
     c.on('error', (e) => geschlossen(`Fehler ${e instanceof Error ? e.name : 'unbekannt'}`));
     try {
@@ -135,7 +144,7 @@ export class Waechter {
       await this.abgleich(c);
       // Ohne gehaltene Sperre öffnen: imapflow startet IDLE nur, wenn keine Sperre gehalten wird.
       await c.mailboxOpen('INBOX');
-      c.on('exists', () => void this.abgleich(c));
+      c.on('exists', () => void this.abgleich(c, true));
       this.z('verbunden', `verbunden in ${Date.now() - t} ms${this.sentPfad ? '' : ', kein Gesendet-Ordner'}`);
       if (this.takt) clearInterval(this.takt);
       this.takt = setInterval(() => void this.abgleich(c), this.ort.sentMs ?? 60000);
@@ -157,13 +166,31 @@ export class Waechter {
    * zählt der andere trotzdem. Der Stand geht erst nach erfolgreichem Melden auf die Platte, ein Neustart
    * zählt im Zweifel doppelt statt zu verlieren.
    */
-  private async abgleich(c: ImapClient): Promise<void> {
-    if (this.pruefend || !c.usable) return;
+  private async abgleich(c: ImapClient, ausExists = false): Promise<void> {
+    if (!c.usable) return;
+    if (this.pruefend) {
+      // Ein EXISTS mitten im Abgleich darf nicht verfallen (A-3056): die Mail kann nach dem STATUS dieses Laufs gekommen sein.
+      if (ausExists) this.nochmal = true;
+      return;
+    }
     this.pruefend = true;
+    try {
+      do {
+        this.nochmal = false;
+        if (!(await this.zaehle(c))) break;
+      } while (this.nochmal && this.aktiv && c.usable);
+    } finally {
+      this.pruefend = false;
+      this.nochmal = false;
+    }
+  }
+
+  /** Ein Durchgang über die Ordner. false: STATUS hing, die Verbindung ist abgebrochen, kein weiterer Durchgang. */
+  private async zaehle(c: ImapClient): Promise<boolean> {
     try {
       for (const [pfad, art] of [['INBOX', 'anzahl'], ...(this.sentPfad ? [[this.sentPfad, 'gesendet']] : [])] as [string, 'anzahl' | 'gesendet'][]) {
         try {
-          const s = await c.status(pfad, { uidNext: true, uidValidity: true });
+          const s = await this.statusMitFrist(c, pfad);
           if (typeof s.uidNext !== 'number') continue;
           const jetzt: Stand = { uidNext: s.uidNext, uidValidity: String(s.uidValidity ?? '') };
           const alt = this.stand.get(pfad);
@@ -176,8 +203,12 @@ export class Waechter {
             this.z('basis', `${art === 'anzahl' ? 'INBOX' : 'Gesendet'}: UIDVALIDITY geändert, neue Basis ohne Zählung`);
             continue;
           }
-          if (jetzt.uidNext > alt.uidNext) this.offen[art] += jetzt.uidNext - alt.uidNext;
-        } catch {
+          if (jetzt.uidNext > alt.uidNext) {
+            this.offen[art] += jetzt.uidNext - alt.uidNext;
+            this.z('zaehlung', `${art === 'anzahl' ? 'INBOX' : 'Gesendet'}: UIDNEXT von ${alt.uidNext} auf ${jetzt.uidNext}, offen ${this.offen.anzahl + this.offen.gesendet}`);
+          }
+        } catch (e) {
+          if (e instanceof StatusFrist) throw e;
           // Ein gescheiterter STATUS dieses Ordners betrifft nur ihn, der nächste Abgleich holt es nach.
         }
       }
@@ -188,13 +219,48 @@ export class Waechter {
         this.offen = { anzahl: this.offen.anzahl - zuMelden.anzahl, gesendet: this.offen.gesendet - zuMelden.gesendet };
       }
       this.speichereStand();
-    } catch {
+      return true;
+    } catch (e) {
+      if (e instanceof StatusFrist) return false;
       // Ein Wurf beim Melden beendet die Verbindung nicht, der nächste Abgleich versucht es erneut.
+      return true;
+    }
+  }
+
+  /**
+   * STATUS mit eigener Frist: imapflow bricht einen hängenden Befehl erst nach dem Socket-Timeout (5 min) ab, und
+   * solange bliebe pruefend gesetzt. Bei Ablauf geht die Verbindung zu und der Neuverbindungsweg der Schleife greift.
+   */
+  private async statusMitFrist(c: ImapClient, pfad: string): Promise<{ uidNext?: number; uidValidity?: bigint | number }> {
+    const frist = this.ort.statusMs ?? STATUS_FRIST_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const anfrage = c.status(pfad, { uidNext: true, uidValidity: true });
+    anfrage.catch(() => {});
+    try {
+      return await Promise.race([
+        anfrage,
+        new Promise<never>((_, nein) => {
+          timer = setTimeout(() => nein(new StatusFrist()), frist);
+        }),
+      ]);
+    } catch (e) {
+      if (e instanceof StatusFrist) {
+        this.z('fehler', `STATUS ${pfad} ohne Antwort nach ${Math.round(frist / 1000)} s, Verbindung wird neu aufgebaut`);
+        // Ein Logout auf einer hängenden Verbindung kann selbst hängen: nicht abwarten.
+        void c.logout().catch(() => {});
+        this.beende?.('STATUS ohne Antwort');
+      }
+      throw e;
     } finally {
-      this.pruefend = false;
+      clearTimeout(timer);
     }
   }
 }
+
+/** Frist für einen STATUS-Befehl, deutlich unter dem Socket-Timeout von imapflow. */
+export const STATUS_FRIST_MS = 20000;
+
+class StatusFrist extends Error {}
 
 /** Echter Client über denselben Weg wie die Werkzeuge (imapFlow ohne Logger, nichts aus dem Protokoll im Log). */
 export function imapClient(o: { host: string; port?: number; user: string; pass: string }): ImapClient {
