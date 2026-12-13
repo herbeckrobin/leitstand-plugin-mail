@@ -36,6 +36,11 @@ export interface WaechterOrt {
   backoffMaxMs?: number;
   /** Datei für den UIDNEXT-Stand je Ordner (nur Ordner, UIDNEXT, UIDVALIDITY), damit ein Neustart die Lücke zählt. */
   standDatei?: string;
+  /** Lesepfad der Werkzeuge: ist mindestens eine UID in ab..bis-1 dort lesbar? Ohne Angabe wird sofort gemeldet. */
+  sichtbar?: (pfad: string, ab: number, bis: number) => Promise<boolean>;
+  /** Pause und Anzahl der Versuche der Sichtprüfung, Standard 1 s und 6. Für Tests. */
+  sichtMs?: number;
+  sichtVersuche?: number;
   /** Für Tests: Warten. */
   schlafe?: (ms: number) => Promise<void>;
 }
@@ -204,6 +209,13 @@ export class Waechter {
             continue;
           }
           if (jetzt.uidNext > alt.uidNext) {
+            // A-3055: IDLE und STATUS dieser Verbindung sehen die Mail früher als die Lese-Werkzeuge (eigene Sitzung, eigener
+            // Abruf). Gemeldet wird erst, wenn der Lesepfad sie liefert. Sonst bleibt der Stand stehen, der nächste Abgleich zählt neu.
+            if (art === 'anzahl' && this.ort.sichtbar && !(await this.warteSichtbar(pfad, alt.uidNext, jetzt.uidNext))) {
+              this.stand.set(pfad, alt);
+              this.z('zaehlung', `INBOX: UIDNEXT von ${alt.uidNext} auf ${jetzt.uidNext}, über die Lese-Werkzeuge noch nicht sichtbar, Meldung wartet`);
+              continue;
+            }
             this.offen[art] += jetzt.uidNext - alt.uidNext;
             this.z('zaehlung', `${art === 'anzahl' ? 'INBOX' : 'Gesendet'}: UIDNEXT von ${alt.uidNext} auf ${jetzt.uidNext}, offen ${this.offen.anzahl + this.offen.gesendet}`);
           }
@@ -225,6 +237,22 @@ export class Waechter {
       // Ein Wurf beim Melden beendet die Verbindung nicht, der nächste Abgleich versucht es erneut.
       return true;
     }
+  }
+
+  /** Fragt den Lesepfad, ob die UIDs ab..bis-1 lesbar sind, mit kurzen Wiederholungen. Ein Wurf des Lesepfads zählt als nicht sichtbar. */
+  private async warteSichtbar(pfad: string, ab: number, bis: number): Promise<boolean> {
+    const versuche = this.ort.sichtVersuche ?? 6;
+    const schlafe = this.ort.schlafe ?? ((ms: number) => Bun.sleep(ms));
+    for (let i = 0; i < versuche; i++) {
+      if (i > 0) await schlafe(this.ort.sichtMs ?? 1000);
+      if (!this.aktiv) return false;
+      try {
+        if (await this.ort.sichtbar!(pfad, ab, bis)) return true;
+      } catch {
+        // Lesepfad gerade nicht erreichbar: wie nicht sichtbar behandeln
+      }
+    }
+    return false;
   }
 
   /**

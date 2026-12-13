@@ -1991,7 +1991,7 @@ var require_indexes = __commonJS((exports, module) => {
 
 // node_modules/thread-stream/index.js
 var require_thread_stream = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-waechter/node_modules/thread-stream";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mailsig2/node_modules/thread-stream";
   var { version } = require_package();
   var { EventEmitter } = __require("events");
   var { Worker } = __require("worker_threads");
@@ -2553,7 +2553,7 @@ var require_thread_stream = __commonJS((exports, module) => {
 
 // node_modules/pino/lib/transport.js
 var require_transport = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-waechter/node_modules/pino/lib";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mailsig2/node_modules/pino/lib";
   var { createRequire } = __require("module");
   var { existsSync } = __require("fs");
   var getCallers = require_caller();
@@ -99114,6 +99114,11 @@ class Waechter {
             continue;
           }
           if (jetzt.uidNext > alt.uidNext) {
+            if (art === "anzahl" && this.ort.sichtbar && !await this.warteSichtbar(pfad, alt.uidNext, jetzt.uidNext)) {
+              this.stand.set(pfad, alt);
+              this.z("zaehlung", `INBOX: UIDNEXT von ${alt.uidNext} auf ${jetzt.uidNext}, \xFCber die Lese-Werkzeuge noch nicht sichtbar, Meldung wartet`);
+              continue;
+            }
             this.offen[art] += jetzt.uidNext - alt.uidNext;
             this.z("zaehlung", `${art === "anzahl" ? "INBOX" : "Gesendet"}: UIDNEXT von ${alt.uidNext} auf ${jetzt.uidNext}, offen ${this.offen.anzahl + this.offen.gesendet}`);
           }
@@ -99134,6 +99139,21 @@ class Waechter {
         return false;
       return true;
     }
+  }
+  async warteSichtbar(pfad, ab, bis) {
+    const versuche = this.ort.sichtVersuche ?? 6;
+    const schlafe = this.ort.schlafe ?? ((ms) => Bun.sleep(ms));
+    for (let i4 = 0;i4 < versuche; i4++) {
+      if (i4 > 0)
+        await schlafe(this.ort.sichtMs ?? 1000);
+      if (!this.aktiv)
+        return false;
+      try {
+        if (await this.ort.sichtbar(pfad, ab, bis))
+          return true;
+      } catch {}
+    }
+    return false;
   }
   async statusMitFrist(c, pfad) {
     const frist = this.ort.statusMs ?? STATUS_FRIST_MS;
@@ -111709,6 +111729,27 @@ async function verarbeite(defs, msg) {
       return fehler(-32601, "Methode unbekannt");
   }
 }
+function sichtPruefung(konten) {
+  return async (name6, pfad, ab, bis) => {
+    const k = konten().find((x) => x.name === name6);
+    if (!k)
+      return false;
+    return k.verbindung.mit(async (c) => {
+      const s = await c.status(pfad, { uidNext: true, uidValidity: true });
+      if (typeof s.uidNext !== "number" || s.uidNext < bis)
+        return false;
+      const lock = await c.getMailboxLock(pfad);
+      try {
+        for await (const n of c.fetch(`${ab}:*`, { uid: true }, { uid: true }))
+          if (n.uid >= ab && n.uid < bis)
+            return true;
+        return false;
+      } finally {
+        lock.release();
+      }
+    });
+  };
+}
 function starteWaechter(o) {
   const k = leseKonten(o.env);
   if (!k.ok) {
@@ -111749,7 +111790,9 @@ function starteWaechter(o) {
       standDatei: join5(o.daten, `stand-${sichererName(c.name)}.json`),
       sentMs: o.sentMs,
       backoffMinMs: o.backoffMinMs,
-      statusMs: o.statusMs
+      statusMs: o.statusMs,
+      sichtbar: o.sichtbar ? (pfad, ab, bis) => o.sichtbar(c.name, pfad, ab, bis) : undefined,
+      sichtMs: o.sichtMs
     });
     w.start();
     aus.push(w);
@@ -111810,7 +111853,7 @@ if (import.meta.main) {
     zustelltest: (jetzt) => sucheZustelltest(konten(), jetzt)
   });
   const defs = [...alle, taktWerkzeug(takt)];
-  const waechter = starteWaechter({ env: process.env, daten, log: log3, signal, melde: (art, text5, daten2) => schreibe({ jsonrpc: "2.0", method: "notifications/leitstand/ereignis", params: { art, text: text5, daten: daten2 } }) });
+  const waechter = starteWaechter({ env: process.env, daten, log: log3, signal, sichtbar: sichtPruefung(konten), melde: (art, text5, daten2) => schreibe({ jsonrpc: "2.0", method: "notifications/leitstand/ereignis", params: { art, text: text5, daten: daten2 } }) });
   let rest = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk) => {
@@ -111837,6 +111880,7 @@ if (import.meta.main) {
 export {
   verarbeite,
   starteWaechter,
+  sichtPruefung,
   lokaleWerkzeuge,
   datenOrdner
 };

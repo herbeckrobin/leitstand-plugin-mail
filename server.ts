@@ -12,7 +12,7 @@ import { MailTakt, taktWerkzeug } from './takt.ts';
 import { TRIAGE_DATEI } from './triage.ts';
 import { Strukturiert, WerkzeugFehler, type Aufrufer, type Werkzeug } from './typen.ts';
 import { imapClient, Waechter, type ImapClient } from './waechter.ts';
-import { mailWerkzeuge } from './werkzeuge.ts';
+import { mailWerkzeuge, type Konto } from './werkzeuge.ts';
 
 // stdio-MCP-Server des Plugins: JSON-RPC, eine Nachricht je Zeile, ohne SDK. Zusätzlich hält er den Postfach-Wächter
 // (dauer: true) und meldet neue Mails als Notification `notifications/leitstand/ereignis` mit der Art `mail.neu` (ADR 0042).
@@ -84,6 +84,28 @@ export interface WaechterStart {
   statusMs?: number;
   /** Mit Signal geht jede Zahl des Wächters durch den Puffer und kommt als Ereignis mit fertigem Text (roh) an, ohne bleibt es bei melde. */
   signal?: MailSignal;
+  /** Lesepfad der Werkzeuge je Konto (A-3055): erst wenn eine neue UID dort lesbar ist, geht mail.neu raus. */
+  sichtbar?: (konto: string, pfad: string, ab: number, bis: number) => Promise<boolean>;
+  sichtMs?: number;
+}
+
+/** Liest über dieselbe Verbindung wie neue_seit nach, ob eine UID in ab..bis-1 im Ordner steht. */
+export function sichtPruefung(konten: () => Konto[]): (konto: string, pfad: string, ab: number, bis: number) => Promise<boolean> {
+  return async (name, pfad, ab, bis) => {
+    const k = konten().find((x) => x.name === name);
+    if (!k) return false;
+    return k.verbindung.mit(async (c) => {
+      const s = await c.status(pfad, { uidNext: true, uidValidity: true });
+      if (typeof s.uidNext !== 'number' || s.uidNext < bis) return false;
+      const lock = await c.getMailboxLock(pfad);
+      try {
+        for await (const n of c.fetch(`${ab}:*`, { uid: true }, { uid: true })) if (n.uid >= ab && n.uid < bis) return true;
+        return false;
+      } finally {
+        lock.release();
+      }
+    });
+  };
 }
 
 /** Ein Wächter je Konto mit Passwort. Fehlt eine Einstellung oder ein Passwort, steht eine Logzeile da und der Prozess läuft ohne Wächter weiter. */
@@ -127,6 +149,8 @@ export function starteWaechter(o: WaechterStart): Waechter[] {
       sentMs: o.sentMs,
       backoffMinMs: o.backoffMinMs,
       statusMs: o.statusMs,
+      sichtbar: o.sichtbar ? (pfad, ab, bis) => o.sichtbar!(c.name, pfad, ab, bis) : undefined,
+      sichtMs: o.sichtMs,
     });
     w.start();
     aus.push(w);
@@ -190,7 +214,7 @@ if (import.meta.main) {
     zustelltest: (jetzt) => sucheZustelltest(konten(), jetzt),
   });
   const defs = [...alle, taktWerkzeug(takt)];
-  const waechter = starteWaechter({ env: process.env, daten, log, signal, melde: (art, text, daten) => schreibe({ jsonrpc: '2.0', method: 'notifications/leitstand/ereignis', params: { art, text, daten } }) });
+  const waechter = starteWaechter({ env: process.env, daten, log, signal, sichtbar: sichtPruefung(konten), melde: (art, text, daten) => schreibe({ jsonrpc: '2.0', method: 'notifications/leitstand/ereignis', params: { art, text, daten } }) });
   let rest = '';
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (chunk: string) => {
