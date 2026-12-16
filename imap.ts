@@ -57,6 +57,7 @@ export interface ImapLike {
   append(path: string, inhalt: Buffer, flags: string[]): Promise<{ uid?: number } | false>;
   messageDelete(uids: string, o: { uid: true }): Promise<boolean>;
   messageMove(uids: string, ziel: string, o: { uid: true }): Promise<{ uidMap?: Map<number, number> } | false>;
+  messageFlagsAdd(uids: string, flags: string[], o: { uid: true }): Promise<boolean>;
 }
 
 export interface KontoZugang {

@@ -133,6 +133,9 @@ class KernDoppel implements ImapLike {
   async messageMove() {
     return {};
   }
+  async messageFlagsAdd() {
+    return true;
+  }
 }
 
 const KONTEN = JSON.stringify([{ name: 'privat', host: 'imap.example.test', benutzer: 'robin@example.test' }]);

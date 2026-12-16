@@ -8,6 +8,7 @@ Das Gateway stellt `mail_` voran, im Plugin heißen sie ohne Präfix.
 
 - lesend (`stufe: frei`): `posteingang`, `suchen`, `lesen`, `entwuerfe_liste`, dazu die Kernwerkzeuge `neue_seit`, `nachhol_zaehle`, `entwurf_finde`, `gesendet_finde`, `konto_pruefe` (unten)
 - schreibend, `stufe: frei`: `entwurf_neu`, `antwort_entwurf`, `entwurf_aendern`, `entwurf_loeschen`, `verschieben`, `triage_merke`
+- `verschieben` markiert Mails vor dem MOVE als gelesen (`\Seen`), wenn der Zielordner laut Konto Special-Use `\Archive` oder `\All` trägt (mailcow "Archive", Gmail "Alle Nachrichten"). Das Feld `gelesen` (boolean) überstimmt: `false` lässt den Status unverändert, `true` markiert auch bei anderen Zielen. Ohne Archivziel bleibt der Lesestatus wie er war. Die Antwort nennt `gelesen`.
 - schreibend, `stufe: karte`: `anhang_speichern` (schreibt eine Datei aus einer fremden Mail auf die Platte)
 - schreibend, `stufe: frei` (Vorschlag): `als_pdf`, siehe "Mail als PDF"
 

@@ -1991,7 +1991,7 @@ var require_indexes = __commonJS((exports, module) => {
 
 // node_modules/thread-stream/index.js
 var require_thread_stream = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mail186/node_modules/thread-stream";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mailgelesen/node_modules/thread-stream";
   var { version } = require_package();
   var { EventEmitter } = __require("events");
   var { Worker } = __require("worker_threads");
@@ -2553,7 +2553,7 @@ var require_thread_stream = __commonJS((exports, module) => {
 
 // node_modules/pino/lib/transport.js
 var require_transport = __commonJS((exports, module) => {
-  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mail186/node_modules/pino/lib";
+  var __dirname = "/Volumes/Work/Code/Intern/leitstand/Code/plugins/mail-mailgelesen/node_modules/pino/lib";
   var { createRequire } = __require("module");
   var { existsSync } = __require("fs");
   var getCallers = require_caller();
@@ -111463,8 +111463,8 @@ function mailWerkzeuge(o) {
     },
     {
       name: "mail_verschieben",
-      beschreibung: "Mails in einen anderen Ordner verschieben (etwa Archiv).",
-      schema: { type: "object", properties: { ...kontoSchema, ordner: ordnerSchema, uids: { type: "array", items: { type: "integer", minimum: 1 }, description: "UIDs im Quellordner" }, ziel: { type: "string", description: "Zielordner" } }, required: ["uids", "ziel"] },
+      beschreibung: 'Mails in einen anderen Ordner verschieben (etwa Archiv). Ins Archiv (Ordner mit Special-Use \\Archive oder \\All, bei Gmail "Alle Nachrichten") verschobene Mails werden vorher als gelesen markiert, sonst bleibt der Lesestatus unver\xE4ndert. Das Feld gelesen \xFCberstimmt das.',
+      schema: { type: "object", properties: { ...kontoSchema, ordner: ordnerSchema, uids: { type: "array", items: { type: "integer", minimum: 1 }, description: "UIDs im Quellordner" }, ziel: { type: "string", description: "Zielordner" }, gelesen: { type: "boolean", description: "Vor dem Verschieben als gelesen (\\Seen) markieren. Vorgabe true bei einem Archivziel, sonst false." } }, required: ["uids", "ziel"] },
       aufruf: async (a) => {
         const k = konto(a);
         const roh = a.uids;
@@ -111483,8 +111483,12 @@ function mailWerkzeuge(o) {
                 da.push(n.uid);
             if (!da.length)
               throw new WerkzeugFehler("Keine der UIDs gibt es in diesem Ordner");
+            const su = (await k.verbindung.ordner(c)).find((m) => m.path === ziel)?.specialUse;
+            const gelesen = bool(a, "gelesen", su === "\\Archive" || su === "\\All");
+            if (gelesen)
+              await c.messageFlagsAdd(da.join(","), ["\\Seen"], { uid: true });
             const r = await c.messageMove(da.join(","), ziel, { uid: true });
-            return { verschoben: r ? da.length : 0, nach: ziel, neue_uids: r && r.uidMap ? Object.fromEntries(r.uidMap) : null, fehlend: uids.filter((u) => !da.includes(u)) };
+            return { verschoben: r ? da.length : 0, gelesen, nach: ziel, neue_uids: r && r.uidMap ? Object.fromEntries(r.uidMap) : null, fehlend: uids.filter((u) => !da.includes(u)) };
           });
         });
       }
@@ -111689,7 +111693,7 @@ function mailWerkzeuge(o) {
 
 // server.ts
 var PROTOKOLL = "2025-03-26";
-var VERSION = "1.8.6";
+var VERSION = "1.8.7";
 var WER = { session: "plugin-mail" };
 var lokaleWerkzeuge = (w) => w.map((x) => ({ ...x, name: x.name.replace(/^mail_/, "") }));
 async function verarbeite(defs, msg) {

@@ -299,7 +299,7 @@ class WerkzeugDoppel implements ImapLike {
     this.usable = false;
   }
   async list() {
-    return [{ path: 'INBOX' }, { path: 'Drafts', specialUse: '\\Drafts' }, { path: 'Trash', specialUse: '\\Trash' }];
+    return [{ path: 'INBOX' }, { path: 'Drafts', specialUse: '\\Drafts' }, { path: 'Trash', specialUse: '\\Trash' }, { path: 'Archive', specialUse: '\\Archive' }, { path: '[Gmail]/Alle Nachrichten', specialUse: '\\All' }, { path: 'Projekte' }];
   }
   async status() {
     return { uidNext: 3, uidValidity: 1 };
@@ -326,8 +326,15 @@ class WerkzeugDoppel implements ImapLike {
   async messageDelete() {
     return true;
   }
-  async messageMove() {
+  /** Reihenfolge der Schreibaufrufe, damit der Test sieht: erst \Seen, dann MOVE. */
+  schreibaufrufe: string[] = [];
+  async messageMove(_u: string, ziel: string) {
+    this.schreibaufrufe.push(`move:${ziel}`);
     return {};
+  }
+  async messageFlagsAdd(_u: string, flags: string[]) {
+    this.schreibaufrufe.push(`flags:${flags.join(',')}`);
+    return true;
   }
 }
 
@@ -499,6 +506,41 @@ describe('Protokoll und Werkzeuge', () => {
     const r = await rufe('triage_merke', { message_id: '<ABC@x>', gate: 'klar', aktion: 'archiviert' });
     expect(r.isError).toBeUndefined();
     expect(readFileSync(join(wurzel, 'triage.json'), 'utf8')).toContain('abc@x');
+  });
+
+  describe('verschieben und gelesen', () => {
+    const lauf = async (ziel: string, extra: Record<string, unknown> = {}) => {
+      doppel.schreibaufrufe = [];
+      const r = await rufe('verschieben', { uids: [1], ziel, ...extra });
+      expect(r.isError).toBeUndefined();
+      return { aufrufe: doppel.schreibaufrufe, text: r.text };
+    };
+
+    test('Archivziel (\\Archive): erst \\Seen, dann MOVE', async () => {
+      const r = await lauf('Archive');
+      expect(r.aufrufe).toEqual(['flags:\\Seen', 'move:Archive']);
+      expect(r.text).toContain('"gelesen":true');
+    });
+
+    test('Gmail "Alle Nachrichten" (\\All) zählt als Archiv', async () => {
+      expect((await lauf('[Gmail]/Alle Nachrichten')).aufrufe).toEqual(['flags:\\Seen', 'move:[Gmail]/Alle Nachrichten']);
+    });
+
+    test('anderer Ordner: kein Flag, Lesestatus bleibt', async () => {
+      const r = await lauf('Projekte');
+      expect(r.aufrufe).toEqual(['move:Projekte']);
+      expect(r.text).toContain('"gelesen":false');
+    });
+
+    test('gelesen:false im Archiv lässt den Status unverändert, gelesen:true markiert auch sonst', async () => {
+      expect((await lauf('Archive', { gelesen: false })).aufrufe).toEqual(['move:Archive']);
+      expect((await lauf('Projekte', { gelesen: true })).aufrufe).toEqual(['flags:\\Seen', 'move:Projekte']);
+    });
+
+    test('gelesen muss true oder false sein', async () => {
+      const r = await rufe('verschieben', { uids: [1], ziel: 'Archive', gelesen: 'ja' });
+      expect(r.isError).toBe(true);
+    });
   });
 });
 
