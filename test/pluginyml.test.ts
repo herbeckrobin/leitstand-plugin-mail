@@ -44,6 +44,7 @@ const WERKZEUGE = [
   'entwurf_aendern',
   'entwurf_loeschen',
   'verschieben',
+  'markieren',
   'triage_merke',
   'takt',
   'als_pdf',

@@ -686,6 +686,33 @@ export function mailWerkzeuge(o: MailOrt): Werkzeug[] {
       },
     },
     {
+      name: 'mail_markieren',
+      beschreibung: 'Mails als gelesen oder ungelesen markieren (setzt oder entfernt nur \\Seen, verschiebt nichts). Antwort: Zahl der markierten UIDs und die UIDs, die es im Ordner nicht gab.',
+      schema: { type: 'object', properties: { ...kontoSchema, ordner: ordnerSchema, uids: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'UIDs im Ordner' }, gelesen: { type: 'boolean', description: 'true = als gelesen, false = als ungelesen markieren' } }, required: ['uids', 'gelesen'] },
+      aufruf: async (a) => {
+        const k = konto(a);
+        const roh = a.uids;
+        if (!Array.isArray(roh) || !roh.length || roh.length > MAX_ANZAHL || roh.some((x) => typeof x !== 'number' || !Number.isInteger(x) || x < 1)) throw new WerkzeugFehler(`uids muss eine Liste von 1 bis ${MAX_ANZAHL} UIDs sein`);
+        if (typeof a.gelesen !== 'boolean') throw new WerkzeugFehler('gelesen muss true oder false sein');
+        const gelesen = a.gelesen;
+        const uids = roh as number[];
+        return k.verbindung.mit(async (c) => {
+          const pfad = await ordnerPruefen(k, c, str(a, 'ordner') ?? 'INBOX');
+          return imOrdner(c, pfad, async () => {
+            // Nur UIDs, die es gibt (und mit Filter nur Testmails).
+            const da: number[] = [];
+            for await (const n of c.fetch(uids, { uid: true, envelope: true }, { uid: true })) if (passt(n.envelope)) da.push(n.uid);
+            const fehlend = uids.filter((u) => !da.includes(u));
+            if (!da.length) throw new WerkzeugFehler('Keine der UIDs gibt es in diesem Ordner');
+            const liste = da.join(',');
+            if (gelesen) await c.messageFlagsAdd(liste, ['\\Seen'], { uid: true });
+            else await c.messageFlagsRemove(liste, ['\\Seen'], { uid: true });
+            return { markiert: da.length, gelesen, ordner: pfad, fehlend };
+          });
+        });
+      },
+    },
+    {
       name: 'mail_triage_merke',
       beschreibung: 'Triage-Entscheidung zu einer Mail merken (gate klar oder unklar, aktion kurz). Gespeichert werden nur Message-ID, gate und aktion, kein Betreff und kein Absender. Unklare Mails zählt der Nachhol-Lauf des Leitstands nach 24 h in das Signal mit alt="1".',
       schema: { type: 'object', properties: { message_id: { type: 'string', description: 'message_id aus mail_lesen' }, gate: { type: 'string', enum: ['klar', 'unklar'] }, aktion: { type: 'string', description: 'Kurz, was daraus wurde (etwa archiviert, antwort, karte), höchstens 60 Zeichen' } }, required: ['message_id', 'gate', 'aktion'] },

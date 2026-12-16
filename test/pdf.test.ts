@@ -100,6 +100,9 @@ class HtmlDoppel implements ImapLike {
   async messageFlagsAdd() {
     return true;
   }
+  async messageFlagsRemove() {
+    return true;
+  }
 }
 
 const KONTEN = JSON.stringify([{ name: 'privat', host: 'imap.example.test', benutzer: 'robin@example.test' }]);

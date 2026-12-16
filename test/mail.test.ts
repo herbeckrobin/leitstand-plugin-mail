@@ -310,9 +310,11 @@ class WerkzeugDoppel implements ImapLike {
   async search(_q: ImapSuche) {
     return [1, 2];
   }
-  async *fetch(): AsyncIterable<ImapNachricht> {
-    yield { uid: 1, envelope: { subject: 'Eins', from: [{ name: 'A', address: 'a@example.test' }] }, flags: new Set(['\\Seen']) };
-    yield { uid: 2, envelope: { subject: 'Zwei', messageId: '<zwei@example.test>', inReplyTo: '<eins@example.test>', from: [{ address: 'b@example.test' }], to: [{ name: 'C', address: 'c@example.test' }], date: new Date('2026-11-20T10:00:00Z') }, flags: new Set<string>(['\\Draft']), headers: Buffer.from('References: <alt@example.test>\r\n <eins@example.test>\r\n') };
+  async *fetch(range?: number[] | string): AsyncIterable<ImapNachricht> {
+    // Wie der Server: nur UIDs, die es gibt (1 und 2), wenn eine Liste angefragt wird.
+    const gibt = (u: number): boolean => !Array.isArray(range) || range.includes(u);
+    if (gibt(1)) yield { uid: 1, envelope: { subject: 'Eins', from: [{ name: 'A', address: 'a@example.test' }] }, flags: new Set(['\\Seen']) };
+    if (gibt(2)) yield { uid: 2, envelope: { subject: 'Zwei', messageId: '<zwei@example.test>', inReplyTo: '<eins@example.test>', from: [{ address: 'b@example.test' }], to: [{ name: 'C', address: 'c@example.test' }], date: new Date('2026-11-20T10:00:00Z') }, flags: new Set<string>(['\\Draft']), headers: Buffer.from('References: <alt@example.test>\r\n <eins@example.test>\r\n') };
   }
   async fetchOne(uid: string): Promise<ImapNachricht | false> {
     if (uid !== '2') return false;
@@ -336,6 +338,10 @@ class WerkzeugDoppel implements ImapLike {
     this.schreibaufrufe.push(`flags:${flags.join(',')}`);
     return true;
   }
+  async messageFlagsRemove(u: string, flags: string[]) {
+    this.schreibaufrufe.push(`ohne:${u}:${flags.join(',')}`);
+    return true;
+  }
 }
 
 describe('Protokoll und Werkzeuge', () => {
@@ -351,7 +357,7 @@ describe('Protokoll und Werkzeuge', () => {
   test('tools/list: Namen ohne Präfix, readOnlyHint nur bei den neun Lesewerkzeugen', async () => {
     const r = await verarbeite(defs(), { jsonrpc: '2.0', id: 1, method: 'tools/list' });
     const tools = (r!.result as { tools: { name: string; annotations: { readOnlyHint: boolean } }[] }).tools;
-    expect(tools.map((t) => t.name).sort()).toEqual(['als_pdf', 'anhang_speichern', 'antwort_entwurf', 'entwurf_aendern', 'entwurf_finde', 'entwurf_loeschen', 'entwurf_neu', 'entwuerfe_liste', 'gesendet_finde', 'konto_pruefe', 'lesen', 'nachhol_zaehle', 'neue_seit', 'posteingang', 'suchen', 'triage_merke', 'verschieben'].sort());
+    expect(tools.map((t) => t.name).sort()).toEqual(['als_pdf', 'anhang_speichern', 'antwort_entwurf', 'entwurf_aendern', 'entwurf_finde', 'entwurf_loeschen', 'entwurf_neu', 'entwuerfe_liste', 'gesendet_finde', 'konto_pruefe', 'lesen', 'nachhol_zaehle', 'neue_seit', 'posteingang', 'markieren', 'suchen', 'triage_merke', 'verschieben'].sort());
     expect(tools.filter((t) => t.annotations.readOnlyHint).map((t) => t.name).sort()).toEqual(['entwuerfe_liste', 'entwurf_finde', 'gesendet_finde', 'konto_pruefe', 'lesen', 'nachhol_zaehle', 'neue_seit', 'posteingang', 'suchen']);
   });
 
@@ -506,6 +512,48 @@ describe('Protokoll und Werkzeuge', () => {
     const r = await rufe('triage_merke', { message_id: '<ABC@x>', gate: 'klar', aktion: 'archiviert' });
     expect(r.isError).toBeUndefined();
     expect(readFileSync(join(wurzel, 'triage.json'), 'utf8')).toContain('abc@x');
+  });
+
+  describe('markieren', () => {
+    const markiere = async (a: Record<string, unknown>) => {
+      doppel.schreibaufrufe = [];
+      const r = await rufe('markieren', a);
+      return { r, aufrufe: doppel.schreibaufrufe };
+    };
+
+    test('gelesen true setzt \\Seen, verschiebt nichts', async () => {
+      const { r, aufrufe } = await markiere({ uids: [1, 2], gelesen: true });
+      expect(r.isError).toBeUndefined();
+      expect(aufrufe).toEqual(['flags:\\Seen']);
+      expect(r.text).toContain('"markiert":2');
+      expect(r.text).toContain('"fehlend":[]');
+    });
+
+    test('gelesen false entfernt \\Seen', async () => {
+      const { r, aufrufe } = await markiere({ uids: [1], gelesen: false });
+      expect(r.isError).toBeUndefined();
+      expect(aufrufe).toEqual(['ohne:1:\\Seen']);
+      expect(r.text).toContain('"gelesen":false');
+    });
+
+    test('unbekannte UID steht in fehlend und wird nicht markiert', async () => {
+      const { r, aufrufe } = await markiere({ uids: [1, 99], gelesen: true });
+      expect(aufrufe).toEqual(['flags:\\Seen']);
+      expect(r.text).toContain('"markiert":1');
+      expect(r.text).toContain('"fehlend":[99]');
+    });
+
+    test('nur unbekannte UIDs: Fehler, nichts gesetzt', async () => {
+      const { r, aufrufe } = await markiere({ uids: [99], gelesen: true });
+      expect(r.isError).toBe(true);
+      expect(aufrufe).toEqual([]);
+    });
+
+    test('leere Liste und fehlendes oder falsches gelesen werden abgelehnt', async () => {
+      expect((await markiere({ uids: [], gelesen: true })).r.isError).toBe(true);
+      expect((await markiere({ uids: [1] })).r.isError).toBe(true);
+      expect((await markiere({ uids: [1], gelesen: 'ja' })).r.isError).toBe(true);
+    });
   });
 
   describe('verschieben und gelesen', () => {
