@@ -659,8 +659,8 @@ export function mailWerkzeuge(o: MailOrt): Werkzeug[] {
     },
     {
       name: 'mail_verschieben',
-      beschreibung: 'Mails in einen anderen Ordner verschieben (etwa Archiv).',
-      schema: { type: 'object', properties: { ...kontoSchema, ordner: ordnerSchema, uids: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'UIDs im Quellordner' }, ziel: { type: 'string', description: 'Zielordner' } }, required: ['uids', 'ziel'] },
+      beschreibung: 'Mails in einen anderen Ordner verschieben (etwa Archiv). Ins Archiv (Ordner mit Special-Use \\Archive oder \\All, bei Gmail "Alle Nachrichten") verschobene Mails werden vorher als gelesen markiert, sonst bleibt der Lesestatus unverändert. Das Feld gelesen überstimmt das.',
+      schema: { type: 'object', properties: { ...kontoSchema, ordner: ordnerSchema, uids: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'UIDs im Quellordner' }, ziel: { type: 'string', description: 'Zielordner' }, gelesen: { type: 'boolean', description: 'Vor dem Verschieben als gelesen (\\Seen) markieren. Vorgabe true bei einem Archivziel, sonst false.' } }, required: ['uids', 'ziel'] },
       aufruf: async (a) => {
         const k = konto(a);
         const roh = a.uids;
@@ -675,8 +675,39 @@ export function mailWerkzeuge(o: MailOrt): Werkzeug[] {
             const da: number[] = [];
             for await (const n of c.fetch(uids, { uid: true, envelope: true }, { uid: true })) if (passt(n.envelope)) da.push(n.uid);
             if (!da.length) throw new WerkzeugFehler('Keine der UIDs gibt es in diesem Ordner');
+            // Archiv heißt: das Konto nennt den Ordner Archive oder All (Gmail "Alle Nachrichten"), kein fester Name.
+            const su = (await k.verbindung.ordner(c)).find((m) => m.path === ziel)?.specialUse;
+            const gelesen = bool(a, 'gelesen', su === '\\Archive' || su === '\\All');
+            if (gelesen) await c.messageFlagsAdd(da.join(','), ['\\Seen'], { uid: true });
             const r = await c.messageMove(da.join(','), ziel, { uid: true });
-            return { verschoben: r ? da.length : 0, nach: ziel, neue_uids: r && r.uidMap ? Object.fromEntries(r.uidMap) : null, fehlend: uids.filter((u) => !da.includes(u)) };
+            return { verschoben: r ? da.length : 0, gelesen, nach: ziel, neue_uids: r && r.uidMap ? Object.fromEntries(r.uidMap) : null, fehlend: uids.filter((u) => !da.includes(u)) };
+          });
+        });
+      },
+    },
+    {
+      name: 'mail_markieren',
+      beschreibung: 'Mails als gelesen oder ungelesen markieren (setzt oder entfernt nur \\Seen, verschiebt nichts). Antwort: Zahl der markierten UIDs und die UIDs, die es im Ordner nicht gab.',
+      schema: { type: 'object', properties: { ...kontoSchema, ordner: ordnerSchema, uids: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'UIDs im Ordner' }, gelesen: { type: 'boolean', description: 'true = als gelesen, false = als ungelesen markieren' } }, required: ['uids', 'gelesen'] },
+      aufruf: async (a) => {
+        const k = konto(a);
+        const roh = a.uids;
+        if (!Array.isArray(roh) || !roh.length || roh.length > MAX_ANZAHL || roh.some((x) => typeof x !== 'number' || !Number.isInteger(x) || x < 1)) throw new WerkzeugFehler(`uids muss eine Liste von 1 bis ${MAX_ANZAHL} UIDs sein`);
+        if (typeof a.gelesen !== 'boolean') throw new WerkzeugFehler('gelesen muss true oder false sein');
+        const gelesen = a.gelesen;
+        const uids = roh as number[];
+        return k.verbindung.mit(async (c) => {
+          const pfad = await ordnerPruefen(k, c, str(a, 'ordner') ?? 'INBOX');
+          return imOrdner(c, pfad, async () => {
+            // Nur UIDs, die es gibt (und mit Filter nur Testmails).
+            const da: number[] = [];
+            for await (const n of c.fetch(uids, { uid: true, envelope: true }, { uid: true })) if (passt(n.envelope)) da.push(n.uid);
+            const fehlend = uids.filter((u) => !da.includes(u));
+            if (!da.length) throw new WerkzeugFehler('Keine der UIDs gibt es in diesem Ordner');
+            const liste = da.join(',');
+            if (gelesen) await c.messageFlagsAdd(liste, ['\\Seen'], { uid: true });
+            else await c.messageFlagsRemove(liste, ['\\Seen'], { uid: true });
+            return { markiert: da.length, gelesen, ordner: pfad, fehlend };
           });
         });
       },
